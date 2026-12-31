@@ -84,10 +84,9 @@ test('admin connecté : l’accueil sans boutons de réglage (Gael, 13/12/2026)'
   expect(within(main).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
     'https://github.com/gaelgael5/ossie-studio/issues',
   ])
-  expect(screen.queryByText(/aucune fonction/)).not.toBeInTheDocument()
 })
 
-test('accueil : un compte sans aucun droit est invité à demander un profil', async () => {
+test('accueil : un compte sans aucun droit est invité à demander l’accès', async () => {
   await i18n.changeLanguage('fr')
   mockFetch({
     '/api/session': {
@@ -98,9 +97,10 @@ test('accueil : un compte sans aucun droit est invité à demander un profil', a
         capabilities: [],
       },
     },
+    '/api/spaces': { body: { spaces: [] } },
   })
   renderAt('/')
-  expect(await screen.findByText(/Vous n’avez accès à aucune fonction/)).toBeInTheDocument()
+  expect(await screen.findByText(/Vous n’avez encore accès à aucun espace/)).toBeInTheDocument()
 })
 
 test('accueil : où signaler bugs et demandes d’évolution, même sans droit (ticket 6fcefecf)', async () => {
@@ -1350,7 +1350,10 @@ test('en-tête : sans choix de branche, suit la branche regardée et compte le b
   })
   try {
     renderAt('/mes-secrets')
-    expect(await screen.findByLabelText('3 objet(s) à publier')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Publier (3)' })).toHaveAttribute(
+      'href',
+      '/spaces/s1/branches/b2/publish',
+    )
     expect(screen.queryByRole('combobox', { name: 'Branche' })).not.toBeInTheDocument()
     expect(localStorage.getItem('ossie.branch')).toBe('b2')
   } finally {

@@ -6,6 +6,7 @@ import type { ImportsApi } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { ItemLink, UsageLine, shownDate } from './ImportReport'
 import { WikiHelp } from '../components/WikiHelp'
@@ -105,7 +106,7 @@ function RunScreen({
 export function CartoImportRunPage() {
   const ws = useWorkspace()
   const { slug = '', importSlug = '', runId = '' } = useParams()
-  if (!ws.spaceId || !ws.branchId) return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : null
+  if (!ws.spaceId || !ws.branchId) return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />
   const imports = cartoImports(ws.spaceId, ws.branchId, slug)
   return <RunScreen imports={imports} slug={importSlug} runId={Number(runId)} back={`/cartographie/types/${encodeURIComponent(slug)}`} help="cartoImportRun" />
 }
@@ -114,7 +115,7 @@ export function CartoImportRunPage() {
 export function ReferentielImportRunPage() {
   const ws = useWorkspace()
   const { name = '', importSlug = '', runId = '' } = useParams()
-  if (!ws.spaceId || !ws.branchId) return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : null
+  if (!ws.spaceId || !ws.branchId) return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />
   const imports = referentielImports(ws.spaceId, ws.branchId, name)
   return <RunScreen imports={imports} slug={importSlug} runId={Number(runId)} back={`/referentiels/${encodeURIComponent(name)}`} />
 }

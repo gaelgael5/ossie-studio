@@ -9,7 +9,9 @@ import { ApiRequestError, errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { technicalNames } from './propertySettings'
 import { renamedEntry } from '../propertyGrid/PropertyInspector'
@@ -84,13 +86,12 @@ const TAB_HELP: Record<Tab, WikiTopic> = {
 
 
 export function CartoTypePage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { slug = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -115,6 +116,12 @@ function CartoTypeScreen({ spaceId, branchId, slug }: { spaceId: string; branchI
     queryKey: ['carto-type', spaceId, branchId, slug],
     queryFn: () => api.getCartoType(spaceId, branchId, slug),
   })
+  useOpenedDocument(
+    spaceId,
+    detail.data
+      ? { documentType: 'carto_type', name: detail.data.title || slug, url: `/cartographie/types/${encodeURIComponent(slug)}` }
+      : null,
+  )
   const errors = [
     ...(catalog.error ? errorMessages(t, catalog.error) : []),
     ...(detail.error ? errorMessages(t, detail.error) : []),

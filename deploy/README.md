@@ -51,6 +51,30 @@ visiteurs partagent la même limite).
 La passerelle LiteLLM a ses propres variables, obligatoires seulement quand on l'active :
 voir [Activer la passerelle](#activer-la-passerelle).
 
+### Images d'un registre interne
+
+Par défaut, les images viennent des registres publics. Quand la machine ne peut pas les
+joindre, ou que les images sont construites en interne (README du dépôt, « Copier le code
+vers Azure Repos »), trois variables disent où les prendre :
+
+| Variable | Images | Sans elle |
+|---|---|---|
+| `OSSIE_REGISTRY` | `ossie-studio-backend`, `ossie-studio-frontend` | `ghcr.io/gaelgael5` |
+| `POSTGRES_REGISTRY` | `postgres:16` (inutile avec une base externe et sans LiteLLM) | Docker Hub |
+| `LITELLM_REGISTRY` | `litellm` (seulement avec la passerelle LiteLLM) | `ghcr.io/berriai` |
+
+La valeur est l'adresse du registre et son dossier, sans `https://` ni `/` final :
+`OSSIE_REGISTRY=registre.example.org/ossie` donne
+`registre.example.org/ossie/ossie-studio-backend:<OSSIE_VERSION>`. Les trois peuvent avoir
+la même valeur.
+
+- **La version ne change pas d'endroit** : `OSSIE_VERSION` pour Ossie, `compose.yaml` pour
+  les deux autres. LiteLLM est figé avec son empreinte : le recopier avec un outil qui la
+  garde (`az acr import`, `docker buildx imagetools create`), pas par `docker pull` puis
+  `docker push`. Une image différente est refusée au téléchargement.
+- **Registre avec un compte** : `docker login registre.example.org` sur la machine, ou un
+  compte de registre déclaré dans Komodo.
+
 ### Comment les secrets arrivent dans les conteneurs
 
 Les quatre secrets, et ceux de la passerelle, ne sont jamais des variables d'environnement
@@ -97,7 +121,8 @@ Ce qu'il faut sur la machine :
 - Docker, avec Compose 2.24 ou plus récent ;
 - 5 Go libres ;
 - l'accès sortant à `ghcr.io` et `pkg-containers.githubusercontent.com` (les images
-  d'Ossie), et à `registry-1.docker.io` pour la base intégrée (image `postgres:16`).
+  d'Ossie), et à `registry-1.docker.io` pour la base intégrée (image `postgres:16`), ou à
+  un [registre interne](#images-dun-registre-interne).
 
 ```bash
 sha256sum -c ossie-studio-1.2.3.tar.gz.sha256
@@ -117,7 +142,7 @@ Le script travaille dans le dossier du kit et n'écrit nulle part ailleurs. Il :
 contient `SECRETS_MASTER_KEY` : il se sauvegarde avec les volumes ([Sauvegarder](#sauvegarder)).
 
 **Sans terminal** (cloud-init, automate), les réponses se donnent par l'environnement :
-`PUBLIC_BASE_URL`, `OSSIE_PORT`, `DATABASE_URL`, `OSSIE_VERSION` (détail :
+`PUBLIC_BASE_URL`, `OSSIE_PORT`, `DATABASE_URL`, `OSSIE_VERSION`, `OSSIE_REGISTRY` (détail :
 `./install.sh --help`). Par exemple :
 
 ```bash

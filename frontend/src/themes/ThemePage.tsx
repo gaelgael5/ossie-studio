@@ -11,6 +11,7 @@ import { Icon } from '../components/IconButton'
 import type { MarkdownEditorHandle } from '../components/MarkdownEditor'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DirectoryIcon, ThemeLocalIcon } from '../documentation/NatureIcon'
 import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { useKindRights } from '../kindRights'
@@ -18,6 +19,7 @@ import { lazyChunk } from '../lazyChunk'
 import { OriginBack, useHere, withOrigin } from '../navigation/origin'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { AddElementsDialog } from './AddElementsDialog'
 import { type CreateKind, CreateElementDialog, CreateMenu, type DialogKind, creatableKinds } from './CreateElement'
 import { ElementIcon } from './ElementIcon'
@@ -30,7 +32,7 @@ import {
   useThemesRefresh,
 } from './dialogs'
 import { type ThemeGroup, type ThemeRow, themeGroups, themeSize } from './groups'
-import { THEMES_PATH, THEMES_QUERY, THEME_PARAM } from './paths'
+import { THEMES_PATH, THEMES_QUERY, THEME_PARAM, themePath } from './paths'
 import { DOC_PARAM, useThemeView } from './view'
 import { type ThemePreviews, ThemeTiles, useThemePreviews } from './ThemeTiles'
 import { useSpaceCapabilities } from '../spaceCapabilities'
@@ -86,7 +88,7 @@ export function ThemePage() {
     return (
       <main>
         <h1 className="page-title">{t('themesTitle')}</h1>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -126,6 +128,7 @@ function ThemeScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     retry: (count, error) => !(error instanceof ApiRequestError && error.status < 500 && error.status > 0) && count < 2,
   })
   const theme = query.data
+  useOpenedDocument(spaceId, theme ? { documentType: 'theme', name: theme.label || slug, url: themePath(slug) } : null)
   const groups = useMemo(() => (theme ? themeGroups(theme, view.text) : []), [theme, view.text])
   const previews = useThemePreviews(spaceId, branchId, groups, view.layout === 'tiles')
   const closed = useMemo(() => new Set(view.closed), [view.closed])

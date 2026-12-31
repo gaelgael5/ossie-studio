@@ -10,6 +10,9 @@
 # de fichier), jamais en variables d'environnement : `docker compose config`, que Komodo
 # écrit dans le journal de chaque déploiement, n'en montre ainsi que le nom.
 #
+# Les images viennent des registres publics. OSSIE_REGISTRY, POSTGRES_REGISTRY et
+# LITELLM_REGISTRY les prennent ailleurs (registre interne) ; les versions restent fixées ici.
+#
 # Facultatif : la passerelle LiteLLM (services litellm et litellm-db, profil « litellm »),
 # par laquelle Ossie atteint Bedrock, Vertex, Foundry… Elle ne démarre qu'avec
 # COMPOSE_PROFILES=litellm dans les variables de la stack. Sans cette ligne, aucun conteneur
@@ -18,7 +21,7 @@
 
 services:
   db:
-    image: postgres:16
+    image: ${POSTGRES_REGISTRY:+${POSTGRES_REGISTRY}/}postgres:16
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-ossie}
@@ -39,7 +42,7 @@ services:
   # objets déjà créés (une instance installée avant ce compte). Rejouable sans effet de bord.
   # Le compte POSTGRES_USER, superutilisateur, ne sert plus qu'ici et à l'administration.
   db-roles:
-    image: postgres:16
+    image: ${POSTGRES_REGISTRY:+${POSTGRES_REGISTRY}/}postgres:16
     restart: "no"
     depends_on:
       db:
@@ -66,7 +69,7 @@ services:
         exec psql --no-psqlrc -v ON_ERROR_STOP=1 -f /db-roles.sql
 
   backend:
-    image: ghcr.io/gaelgael5/ossie-studio-backend:${OSSIE_VERSION:-latest}
+    image: ${OSSIE_REGISTRY:-ghcr.io/gaelgael5}/ossie-studio-backend:${OSSIE_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       db:
@@ -121,7 +124,7 @@ services:
       start_period: 60s
 
   frontend:
-    image: ghcr.io/gaelgael5/ossie-studio-frontend:${OSSIE_VERSION:-latest}
+    image: ${OSSIE_REGISTRY:-ghcr.io/gaelgael5}/ossie-studio-frontend:${OSSIE_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       backend:
@@ -135,7 +138,7 @@ services:
   litellm:
     # Version figée avec son empreinte, jamais latest ni main-stable : des images piégées
     # ont été publiées sous ces noms le 21 octobre 2026. Monter de version : README.
-    image: ghcr.io/berriai/litellm:v1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
+    image: ${LITELLM_REGISTRY:-ghcr.io/berriai}/litellm:v1.112.2@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
     profiles: [litellm]
     restart: unless-stopped
     depends_on:
@@ -195,7 +198,7 @@ services:
       start_period: 60s
 
   litellm-db:
-    image: postgres:16
+    image: ${POSTGRES_REGISTRY:+${POSTGRES_REGISTRY}/}postgres:16
     profiles: [litellm]
     restart: unless-stopped
     environment:

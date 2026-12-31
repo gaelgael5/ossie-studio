@@ -9,6 +9,7 @@ import { ApiRequestError, errorMessages, translateError } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import { ImportContractDialog, importContractsQuery, useInvalidateImportContracts } from './ImportContractDialog'
 import { IMPORT_CONTRACTS_WRITE } from './importContractPaths'
@@ -30,7 +31,7 @@ export function ImportContractsPage() {
     return (
       <main>
         <h1 className="page-title">{t('importContractsTitle')}</h1>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

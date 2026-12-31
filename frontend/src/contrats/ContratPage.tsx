@@ -19,6 +19,7 @@ import { CodeViewer, codeLanguageOf } from '../components/CodeViewer'
 import { ErrorList } from '../components/ErrorList'
 import { IconButton } from '../components/IconButton'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { OriginBack, useOrigin } from '../navigation/origin'
 import { ContractReadableView } from '../pages/RawContractPage'
 import { GraphqlReadableView } from './GraphqlReadableView'
@@ -26,8 +27,9 @@ import { AvroReadableView } from './AvroReadableView'
 import { WsdlReadableView } from './WsdlReadableView'
 import { lazyChunk } from '../lazyChunk'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { cartoObjectPath } from '../cartographie/ObjectsTab'
-import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDomainPath } from './paths'
+import { CONTRAT_DOCUMENT_PARAM, CONTRAT_VERSION_PARAM, CONTRATS_PATH, contratDomainPath, contratPath } from './paths'
 import { useAddressChoice } from './addressChoice'
 import { PickRawContractDialog } from './PickRawContractDialog'
 import { ContractPaste } from './ContractPaste'
@@ -55,13 +57,12 @@ import { CodeOperationLinks, CodeOriginHeader } from './CodeOrigin'
 // raw (lecture seule).
 
 export function ContratPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -120,6 +121,10 @@ function ContratScreen({ spaceId, branchId, contratKey }: { spaceId: string; bra
     },
   })
   const data = contract.data
+  useOpenedDocument(
+    spaceId,
+    data ? { documentType: 'contrat', name: data.name || contratKey, url: contratPath(contratKey) } : null,
+  )
   const contractProblems = (data?.problems ?? []).filter((p) => !p.field)
   return (
     <main>

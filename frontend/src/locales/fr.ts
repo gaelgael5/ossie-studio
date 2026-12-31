@@ -420,8 +420,17 @@ export const fr = {
     homeFeedbackTitle: 'Bugs et demandes d’évolution',
     homeFeedbackText:
       'Un bug, une demande d’évolution ? Signalez-les dans les issues GitHub du projet, en décrivant l’écran concerné et ce que vous attendiez :',
-    semanticSoon:
-      'La construction de la couche sémantique arrive dans les prochains tickets.',
+    homeDraft_one: '{{count}} modification à publier',
+    homeDraft_other: '{{count}} modifications à publier',
+    homeSeeRemarks: 'Voir mes remarques',
+    homeRecentTitle: 'Derniers éléments ouverts',
+    homeRecentEmpty: 'Vos derniers éléments ouverts apparaîtront ici.',
+    homeStepsTitle: 'Étapes de départ',
+    homeStepSpace: 'Créer un espace',
+    homeStepBranch: 'Choisir votre branche de base',
+    homeStepToken: 'Enregistrer votre jeton personnel',
+    homeStepPublish: 'Créer un premier élément et le publier',
+    homeStepDone: 'Étape faite',
 
     secretsTitle: 'Secrets',
     secretsIntro:
@@ -775,7 +784,6 @@ export const fr = {
     draftBarLabel: 'Mon brouillon sur cette branche',
     draftViewShort: 'Vue',
     draftShowObjects: 'Voir les objets',
-    draftToPublish: '{{count}} objet(s) à publier',
     draftPublishLinkCount: 'Publier ({{count}})',
     draftViewLabel: 'Vue de la branche',
     draftView_merged: 'Avec mes modifications',
@@ -1149,7 +1157,11 @@ export const fr = {
     publishConflict: 'en conflit',
     publishCredentialHint: 'Pour publier, saisissez puis testez votre jeton personnel.',
     publishComment: 'Commentaire du commit',
+    publishCommentMissing: 'Écrivez un commentaire pour publier.',
     publishCommentHint: 'Gardé avec votre brouillon : l’agent du compagnon peut le lire et le rédiger. Vous le relisez avant de publier.',
+    publishCount_one: 'Publier {{count}} modification',
+    publishCount_other: 'Publier {{count}} modifications',
+    publishSeeErrors: 'Voir les erreurs',
     publishBlocked: 'Ce qui bloque la publication',
     publishNothing: 'Rien à publier : vous n’avez aucune modification en cours.',
     publishDraftChanged: 'Votre brouillon a changé pendant la publication, vérifiez puis republiez.',
@@ -3120,6 +3132,10 @@ export const fr = {
     accountDeleteReviews: 'Relectures en cours arrêtées ({{count}}) : la publication revient dans la file.',
     accountDeleteConnections: 'Connexions personnelles supprimées',
     accountDeleteConnectionsFollow: 'Connexions personnelles reprises par le successeur',
+    accountDeleteConnectionSources_one: 'citée par {{count}} source publiée',
+    accountDeleteConnectionSources_other: 'citée par {{count}} sources publiées',
+    accountDeleteConnectionsCited:
+      'Des sources publiées citent ces connexions : choisissez un successeur, qui les reprend. Sans lui, elles ne se collecteraient plus.',
     accountDeleteConnectionKind_forge: 'Forge',
     accountDeleteConnectionKind_database: 'Base',
     accountDeleteSecrets: 'Secrets personnels supprimés',
@@ -3142,8 +3158,6 @@ export const fr = {
     adminLocked: '🔒 administrateur',
     defaultBadge: '⭐ par défaut',
     setDefault: 'Définir par défaut',
-    noAccessYet:
-      'Vous n’avez accès à aucune fonction pour l’instant. Un administrateur doit vous attribuer un profil.',
     // Droits par type dans un profil d'équipe (ticket e33f145d).
     kindRightsHeading: 'Droits par type',
     kindRightsIntro:
@@ -7541,7 +7555,6 @@ export const fr = {
     navNotReady: 'Module à venir',
     navSpaceLabel: 'Espace',
     navContextSoon: 'Sélection d’espace et de branche à venir (avec les espaces et la Curation).',
-    navNoSpace: 'Aucun espace — créez-en un dans « Espaces ».',
     tabTags: 'Tags',
     tabClassificationRules: 'Règles de classification',
     governanceClassRulesIntro:
@@ -9115,7 +9128,8 @@ export const fr = {
     sourceInError: 'Manifeste invalide.',
     sourceConnectionNotInSpace: '« {{slug}} » n’est pas une connexion de l’espace',
     noSources: 'Aucune source déclarée sur cette branche.',
-    noSpaceYet: 'Aucun espace. Crée d’abord un espace Git dans « Espaces ».',
+    noSpaceIntro: 'Aucun espace pour l’instant. Un espace est le dépôt Git où votre travail est rangé.',
+    createFirstSpace: 'Créer mon premier espace',
     noBranchYet: 'Aucune branche de travail dans cet espace.',
     chooseBaseBranchLink: 'Choisir la branche de base →',
     sourceSecretNote:

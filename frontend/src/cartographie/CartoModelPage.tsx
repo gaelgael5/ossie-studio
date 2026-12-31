@@ -8,9 +8,11 @@ import { api } from '../apiClient'
 import { ApiRequestError, errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DIAGRAM_ARCHIMATE, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ModelDiagram } from './ModelDiagram'
 import { ModelInspector } from './ModelInspector'
@@ -18,7 +20,7 @@ import type { DiagramSelection, GenericSelection, ObjectEdit, ObjectRefusal } fr
 import { AttachDialog } from './AttachDialog'
 import type { CartoAttachAdmitted, CartoDropResult } from '../apiClient'
 import { SplitPane } from '../components/SplitPane'
-import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM } from './ModelsTab'
+import { MODELS_TAB_PATH, MODEL_FOCUS_PARAM, cartoModelPath } from './ModelsTab'
 import type {
   ArchimateDelegates,
   ArchimateElement,
@@ -77,13 +79,12 @@ const EDITOR_ID = 'carto-model'
 const copiedRefs = new Map<string, string>()
 
 export function CartoModelPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { slug = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -218,6 +219,10 @@ function ModelScreen({ spaceId, branchId, slug }: { spaceId: string; branchId: s
     queryKey: ['carto-model', spaceId, branchId, slug],
     queryFn: () => api.getCartoModel(spaceId, branchId, slug),
   })
+  useOpenedDocument(
+    spaceId,
+    model.data ? { documentType: 'carto_modele', name: model.data.name || slug, url: cartoModelPath(slug) } : null,
+  )
   // Le composant garde le dessin en cours : on ne le recharge pas dans son dos (lecture
   // partagée avec le volet de la Documentation, ticket 47ee3580).
   const hydratedQuery = cartoModelHydratedQuery(spaceId, branchId, slug)

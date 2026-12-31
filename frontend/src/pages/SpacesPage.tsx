@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import type { TFunction } from 'i18next'
 import { api, FORGE_DEFAULT_URL } from '../apiClient'
 import { useGlobalCan } from '../hooks'
@@ -14,6 +14,8 @@ import { CreateButton, CreatePanel } from '../components/CreatePanel'
 import { PageHeader } from '../components/PageHeader'
 import { WatchBadge } from '../components/BranchWatch'
 import { forgeName } from '../components/ForgePopup'
+import { NEW_SPACE_PARAM } from '../components/NoSpaceNote'
+import { useOptionalWorkspace } from '../workspace'
 
 /** L'accès au dépôt choisi à la création (ticket fd8c350e) : une connexion personnelle,
  * copiée dans l'espace, ou un jeton saisi, rangé dans l'espace. Dans les deux cas la
@@ -47,6 +49,7 @@ function probeFailureMessages(t: TFunction, err: unknown): string[] {
 export function SpacesPage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
+  const ws = useOptionalWorkspace()
   const queryClient = useQueryClient()
   // `spaces:create` est globale : la création n'est jamais permise par un droit d'espace.
   const canCreate = useGlobalCan()('spaces:create')
@@ -58,13 +61,16 @@ export function SpacesPage() {
   const [forge, setForge] = useState(FORGES[0])
   const [forgeUrl, setForgeUrl] = useState(FORGE_DEFAULT_URL[FORGES[0]])
   const [token, setToken] = useState('')
-  const [creating, setCreating] = useState(false)
+  // Formulaire ouvert ou non, dans l'adresse : « Créer mon premier espace » y mène de
+  // n'importe quel écran (`NoSpaceNote`), et un rechargement le garde ouvert.
+  const [params, setParams] = useSearchParams()
+  const creating = params.has(NEW_SPACE_PARAM)
   const openCreate = () => {
     setMessages([])
-    setCreating(true)
+    setParams({ [NEW_SPACE_PARAM]: '1' }, { replace: true })
   }
   const closeCreate = () => {
-    setCreating(false)
+    setParams({}, { replace: true })
     pair.reset()
     setRepoUrl('')
     setToken('')
@@ -95,12 +101,27 @@ export function SpacesPage() {
           ? { name: pair.label, slug: pair.finalSlug, connection_id: selected, repo_url: repoUrl }
           : { name: pair.label, slug: pair.finalSlug, forge, url: forgeUrl, token, repo_url: repoUrl },
       ),
-    onSuccess: async () => {
-      closeCreate()
-      await invalidate()
-    },
+    onSuccess: invalidate,
     onError: (err) => setMessages(probeFailureMessages(t, err)),
   })
+  const first = spaces.data?.spaces.length === 0
+  const submitCreate = () => {
+    setMessages([])
+    // Suite de la création passée à `mutate`, pas à `useMutation` : elle change de page, et
+    // ne doit pas ramener ici une personne partie pendant l'épreuve du dépôt.
+    create.mutate(undefined, {
+      onSuccess: (created) => {
+        if (!first) {
+          closeCreate()
+          return
+        }
+        // Premier espace (Gael, 30/12/2026) : il n'a pas encore de branche, sa fiche s'ouvre
+        // là où elle se choisit. Sinon l'écran suivant dirait « aucune branche ».
+        ws?.setSpace(created.id)
+        navigate(`/spaces/${created.id}`, { replace: true })
+      },
+    })
+  }
   // L'épreuve ne finit jamais en silence (ticket 153d3873) : un droit en échec est une
   // réponse 200 `ok: false` que l'écran ignorait, et une erreur de requête était perdue.
   // Après une erreur (504 du relais…), l'épreuve a pu aboutir côté serveur : la liste est
@@ -140,7 +161,7 @@ export function SpacesPage() {
           ) : undefined
         }
       />
-      <ErrorList messages={messages} />
+      <ErrorList messages={messages.length > 0 || !spaces.error ? messages : errorMessages(t, spaces.error)} />
       {creating && canCreate ? (
         <div className="page-section">
           <CreatePanel title={t('addSpace')} onCancel={closeCreate}>
@@ -149,8 +170,7 @@ export function SpacesPage() {
               className="stack"
               onSubmit={(e) => {
                 e.preventDefault()
-                setMessages([])
-                create.mutate()
+                submitCreate()
               }}
             >
               <LabelSlugFields idPrefix="space" state={pair} labelText={t('spaceNameLabel')} slugText={t('slugLabel')} />
@@ -356,9 +376,11 @@ export function SpacesPage() {
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : spaces.data ? (
           <div className="empty-note">{t('noSpaces')}</div>
-        )}
+        ) : spaces.isPending ? (
+          <p className="muted">{t('loading')}</p>
+        ) : null}
       </div>
 
     </main>

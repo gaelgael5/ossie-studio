@@ -173,14 +173,44 @@ function forgetUnownedRecents(): void {
   for (const key of stale) window.localStorage.removeItem(key)
 }
 
-/** Les derniers éléments ouverts par la recherche par cette personne dans cet espace, le
- * plus récent d'abord. Une commodité de ce navigateur : rien si le stockage est refusé, ni
- * tant que la personne n'est pas connue. */
-export function readRecents(person: string | null | undefined, spaceId: string | null): RecentItem[] {
+/** Une autre fenêtre du navigateur prévient par `storage` ; celle-ci, par cet événement. */
+const RECENT_EVENT = 'ossie:recents'
+
+/** Prévient à chaque changement des récents, de cette fenêtre ou d'une autre. */
+export function subscribeRecents(listener: () => void): () => void {
+  window.addEventListener('storage', listener)
+  window.addEventListener(RECENT_EVENT, listener)
+  return () => {
+    window.removeEventListener('storage', listener)
+    window.removeEventListener(RECENT_EVENT, listener)
+  }
+}
+
+/** Le stockage du navigateur garde-t-il ce qu'on y écrit ? Refusé (navigation privée) ou
+ * plein : une liste de récents resterait vide pour toujours, autant ne pas la montrer. */
+export function recentsAvailable(): boolean {
+  const probe = `${RECENT_PREFIX}@essai`
   try {
-    forgetUnownedRecents()
-    if (!person) return []
-    const raw = window.localStorage.getItem(recentKey(person, spaceId))
+    window.localStorage.setItem(probe, '1')
+    window.localStorage.removeItem(probe)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Les récents tels que rangés ; null : aucun, stockage refusé, ou personne pas connue. */
+export function rawRecents(person: string | null | undefined, spaceId: string | null): string | null {
+  if (!person) return null
+  try {
+    return window.localStorage.getItem(recentKey(person, spaceId))
+  } catch {
+    return null
+  }
+}
+
+export function parseRecents(raw: string | null): RecentItem[] {
+  try {
     const parsed: unknown = raw ? JSON.parse(raw) : []
     return Array.isArray(parsed)
       ? parsed.filter((r): r is RecentItem => typeof r?.name === 'string' && typeof r?.url === 'string').slice(0, RECENT_MAX)
@@ -190,12 +220,37 @@ export function readRecents(person: string | null | undefined, spaceId: string |
   }
 }
 
+/** Les derniers éléments ouverts par cette personne dans cet espace, le plus récent d'abord :
+ * la même liste pour la recherche et l'accueil. Une commodité de ce navigateur : rien si le
+ * stockage est refusé, ni tant que la personne n'est pas connue. */
+export function readRecents(person: string | null | undefined, spaceId: string | null): RecentItem[] {
+  try {
+    forgetUnownedRecents()
+  } catch {
+    return []
+  }
+  return parseRecents(rawRecents(person, spaceId))
+}
+
 export function rememberRecent(person: string | null | undefined, spaceId: string | null, item: RecentItem): void {
   if (!person) return
   try {
     const kept = readRecents(person, spaceId).filter((r) => r.url !== item.url)
     window.localStorage.setItem(recentKey(person, spaceId), JSON.stringify([item, ...kept].slice(0, RECENT_MAX)))
+    window.dispatchEvent(new Event(RECENT_EVENT))
   } catch {
     // Stockage refusé (navigation privée) : la recherche marche sans récents.
   }
+}
+
+/** Une fiche vient de s'ouvrir, par n'importe quel chemin. `address` : l'adresse affichée.
+ *
+ * La recherche a pu retenir juste avant un élément plus précis, que la même fiche montre (un
+ * dataset ouvre son domaine, un document son contrat) : il reste en tête, c'est lui que la
+ * personne a ouvert. */
+export function rememberOpened(person: string | null | undefined, spaceId: string | null, item: RecentItem, address: string): void {
+  const head = readRecents(person, spaceId)[0]
+  const sameScreen = head?.kind === 'document' && (head.url === item.url || (head.url === address && address.startsWith(`${item.url}?`)))
+  if (sameScreen && head.documentType !== item.documentType) return
+  rememberRecent(person, spaceId, item)
 }

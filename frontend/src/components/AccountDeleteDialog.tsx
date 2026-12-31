@@ -134,10 +134,12 @@ export function AccountDeleteDialog({
                 </ul>
                 {conflicts.length > 0 ? <p className="muted small">{t('accountDeleteConflictHint')}</p> : null}
               </section>
-            ) : (
+            ) : data.successor_required ? null : (
               <p className="muted small">{t('accountDeleteNoWork')}</p>
             )}
-            {data.work.length > 0 ? (
+            {/* Un successeur reprend le travail non publié et les connexions personnelles
+                (epic deaa6d1c) : le choix se propose dès qu'il y a l'un ou l'autre. */}
+            {data.work.length > 0 || data.connections.length > 0 ? (
               <div className="stack stack-tight">
                 <div className="field">
                   <label className="field-label" htmlFor="successor-search">
@@ -194,9 +196,15 @@ export function AccountDeleteDialog({
                   {data.connections.map((c) => (
                     <li key={`${c.kind}-${c.label}`}>
                       {t(`accountDeleteConnectionKind_${c.kind}`)} · {c.label}
+                      {c.sources ? ` · ${t('accountDeleteConnectionSources', { count: c.sources })}` : null}
                     </li>
                   ))}
                 </ul>
+                {/* Sans successeur, une connexion citée par des sources publiées les
+                    laisserait sans connexion : le serveur exige alors un successeur. */}
+                {!data.connections_follow && data.connections.some((c) => c.sources) ? (
+                  <p className="text-warn small">{t('accountDeleteConnectionsCited')}</p>
+                ) : null}
               </section>
             ) : null}
             {data.secrets.length > 0 ? (

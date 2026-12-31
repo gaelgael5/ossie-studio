@@ -393,7 +393,10 @@ def _departure_payload(
         "last_admin_spaces": [
             {"id": str(space_id), "name": name} for space_id, name in report.last_admin_spaces
         ],
-        "connections": [{"kind": kind, "label": label} for kind, label in report.connections],
+        "connections": [
+            {"kind": kind, "label": label, "sources": sources}
+            for kind, label, sources in report.connections
+        ],
         "secrets": [{"slug": slug, "label": label} for slug, label in report.secrets],
         "connections_follow": report.connections_follow,
         "successor_hidden_spaces": [

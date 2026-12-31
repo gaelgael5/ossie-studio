@@ -7,6 +7,7 @@ import type { CollectedContract, ContratFormat } from '../apiClient'
 import { errorMessages } from '../errors'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { PageHeader, PageMain } from '../components/PageHeader'
 import { ExposurePanel } from '../contrats/Exposure'
 import { matchesBooleanQuery, parseBooleanQuery } from '../search/booleanQuery'
@@ -50,12 +51,11 @@ function useUrlFilter<T extends string>(key: string, fallback: T): [T, (value: T
 }
 
 export function ContractExplorerPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <PageMain>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </PageMain>
     )
   }

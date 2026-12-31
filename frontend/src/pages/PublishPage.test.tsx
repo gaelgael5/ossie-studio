@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import i18n from '../i18n'
 import { PublishPage } from './PublishPage'
 
 const DRAFT = {
@@ -123,6 +124,13 @@ function mockApi(
     /** La réponse de « Publier » attend cette promesse (calcul des fiches en cours). */
     publishGate?: Promise<void>
     progress?: unknown
+    impacts?: unknown
+    snapshots?: unknown
+    /** Mon jeton, selon la demande : lu, enregistré, testé. */
+    credential?: (method: string, path: string) => unknown
+    /** La lecture de ce qui bloque attend cette promesse, ou échoue. */
+    readinessGate?: Promise<void>
+    readinessError?: { status: number; body: unknown }
   } = {},
 ) {
   const calls: { method: string; path: string; body?: BodyInit | null }[] = []
@@ -148,6 +156,14 @@ function mockApi(
         const answer = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(options.publish ?? PUBLISHED_MERGED)) }
         return options.publishGate.then(() => answer)
       }
+      if (path.endsWith('/readiness') && options.readinessError) {
+        const { status, body: error } = options.readinessError
+        return Promise.resolve({ ok: false, status, text: () => Promise.resolve(JSON.stringify(error)) })
+      }
+      if (path.endsWith('/readiness') && options.readinessGate) {
+        const answer = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(readiness)) }
+        return options.readinessGate.then(() => answer)
+      }
       if (path.endsWith('/raw-explorer/changes') && options.changesFail)
         return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve(JSON.stringify({ error: 'forbidden' })) })
       if (method === 'PUT' && path.endsWith('/draft/commit-message'))
@@ -164,12 +180,14 @@ function mockApi(
       else if (path.endsWith('/draft/labels')) body = { labels: options.labels ?? {} }
       else if (path.endsWith('/draft/leftover-raw')) body = options.leftover ?? { files: 0, sources: [] }
       else if (path.endsWith('/readiness'))
-        body = { ...readiness, validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE } }
+        body = { validation: { errors: 1, errors_outside_draft: 1, to_validate: 0, queue: QUEUE_IDLE }, ...readiness }
       else if (path.includes('/draft/validation/state')) body = options.state ?? STATE
       else if (path.endsWith('/draft/validation/passes')) body = { queued: true }
       else if (path.endsWith('/publish')) body = options.publish ?? PUBLISHED_MERGED
       else if (path.endsWith('/draft/publish/progress')) body = options.progress ?? { step: null, done: 0, total: 0 }
-      else if (path.endsWith('/impacts')) body = { impacts: [], pending: 0 }
+      else if (path.endsWith('/impacts')) body = options.impacts ?? { impacts: [], pending: 0 }
+      else if (path.endsWith('/draft/cliches')) body = options.snapshots ?? {}
+      else if (path.startsWith('/api/me/credentials') && options.credential) body = options.credential(method, path)
       else if (path.endsWith('/draft/shelve')) body = options.shelve
       else if (path.endsWith('/draft/publications'))
         body = options.queue ?? { base: 'work/principale', items: [], review_blocked: [], review: null }
@@ -965,5 +983,307 @@ describe('PublishPage : branche', () => {
     )
     renderPage()
     expect(await screen.findByRole('link', { name: 'changer de branche' })).toHaveAttribute('href', '/spaces/s1')
+  })
+})
+
+// Le bloc du haut (epic « Démarrer et publier sans aide », ticket 3) : ce qui bloque, le
+// commentaire et le bouton, avant tout le reste.
+describe('PublishPage : bloc du haut', () => {
+  const twelve = {
+    ...DRAFT,
+    count: 12,
+    objects: Array.from({ length: 12 }, (_, i) => ({
+      path: `definitions/livre-${i}.yaml`,
+      state: 'modified',
+      changed_upstream: false,
+    })),
+  }
+  const HINT = 'Écrivez un commentaire pour publier.'
+  const block = () => screen.findByRole('region', { name: 'Publier' })
+  const button = (within_: HTMLElement) => within(within_).getByRole('button', { name: 'Publier' })
+  /** Le lien d'une raison ; la flèche est pour l'œil seulement. */
+  const target = (name: string) => screen.getByRole('link', { name }).getAttribute('href')
+
+  it('réunit le nombre, les raisons, le commentaire et le bouton, avant la validation et les modifications', async () => {
+    mockApi({ ok: false, reasons: ['validation_errors'], conflicts: [] }, { draft: twelve })
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByRole('heading', { name: 'Publier 12 modifications' })).toBeInTheDocument()
+    expect(await within(top).findByRole('list', { name: 'Ce qui bloque la publication' })).toBeInTheDocument()
+    expect(within(top).getByLabelText('Commentaire du commit')).toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+    for (const after of [
+      await screen.findByRole('region', { name: 'Progression de la validation' }),
+      screen.getByRole('heading', { name: 'Mes modifications' }),
+    ])
+      expect(top.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('une seule modification : au singulier', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'Publier 1 modification' })).toBeInTheDocument()
+  })
+
+  it('sans commentaire : la raison est dite à côté du bouton, sans encadré ; au premier caractère, il s’active', async () => {
+    mockApi({ ok: true, reasons: [], conflicts: [] })
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByText(HINT)).toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+    expect(screen.queryByText('Ce qui bloque la publication')).not.toBeInTheDocument()
+    expect(within(top).queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.type(within(top).getByLabelText('Commentaire du commit'), 'M')
+    expect(within(top).queryByText(HINT)).not.toBeInTheDocument()
+    expect(button(top)).toBeEnabled()
+  })
+
+  it('un commentaire fait d’espaces ne compte pas ; avec une autre raison, le bouton reste inactif', async () => {
+    mockApi({ ok: false, reasons: ['conflicts'], conflicts: [] })
+    renderPage()
+    const top = await block()
+    const field = within(top).getByLabelText('Commentaire du commit')
+    await within(top).findByText(HINT)
+    await userEvent.type(field, '  ')
+    expect(within(top).getByText(HINT)).toBeInTheDocument()
+    await userEvent.type(field, 'Ma modif')
+    expect(within(top).queryByText(HINT)).not.toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+  })
+
+  it('chaque raison qui se règle ici mène à sa partie de la page', async () => {
+    mockApi(
+      {
+        ok: false,
+        reasons: ['publication_pending', 'conflicts', 'impacts_pending', 'snapshots_stale', 'validation_errors'],
+        conflicts: ['definitions/livre-1.yaml'],
+        pending_publication: PUBLICATION,
+      },
+      {
+        draft: twelve,
+        impacts: {
+          impacts: [
+            { path: 'definitions/auteur.yaml', reads: ['definitions/livre-1.yaml'], rules: [], verified: false },
+            { path: 'definitions/editeur.yaml', reads: ['definitions/livre-1.yaml'], rules: [], verified: true },
+          ],
+          pending: 1,
+        },
+        snapshots: {
+          items: [
+            {
+              id: 'i1', state: 'stale', genre: 'carto_modele', key: 'VUE', document: 'cartographie/modeles/vue.yaml',
+              view: null, format: 'png', frame: {}, path: '/x', computed_at: '2026-12-01T00:00:00Z', fingerprint: 'f',
+            },
+          ],
+          stale: 1,
+          scale: 2,
+        },
+      },
+    )
+    renderPage()
+    await screen.findByRole('link', { name: 'Voir les erreurs' })
+    await screen.findByRole('link', { name: 'Impacts à traiter : 1' })
+    await screen.findByRole('region', { name: 'Clichés exposés sur des sites tiers' })
+    const inside = (href: string | null) => document.getElementById(String(href).slice(1))
+    expect(inside(target('Publication en attente'))).toHaveTextContent('Pull request ouverte')
+    expect(inside(target('Mes modifications'))).toHaveTextContent('Mes modifications')
+    expect(inside(target('Impacts à traiter : 1'))).toHaveTextContent('definitions/auteur.yaml')
+    expect(inside(target('Clichés exposés sur des sites tiers'))).toHaveTextContent('cartographie/modeles/vue.yaml')
+    expect(inside(target('Voir les erreurs'))).toHaveTextContent('Afficher')
+  })
+
+  it('« Voir les erreurs » : le filtre « En erreur », sans la recherche en cours', async () => {
+    const calls = mockApi({ ok: false, reasons: ['validation_errors'], conflicts: [] })
+    renderPage()
+    const search = await screen.findByRole('searchbox')
+    await userEvent.type(search, 'zzz')
+    await userEvent.click(await screen.findByRole('link', { name: 'Voir les erreurs' }))
+    expect(screen.getByRole('button', { name: /^En erreur/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(search).toHaveValue('')
+    await waitFor(() => {
+      const last = calls.filter((c) => c.path.includes('/draft/validation/state')).at(-1)
+      expect(last?.path).toContain('filter=errors')
+      expect(last?.path).not.toContain('zzz')
+    })
+  })
+
+  it('une raison qui ne dépend pas de la personne reste sans lien ; sans le droit, écrire un commentaire n’est pas proposé', async () => {
+    mockApi({
+      ok: false,
+      reasons: ['no_publish_right', 'publication_queue', 'source_pending_publication', 'publish_in_progress'],
+      conflicts: [],
+      queue: 2,
+      pending_sources: ['ventes'],
+    })
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByText('Vous n’avez pas le droit de publier sur cet espace.')).toBeInTheDocument()
+    expect(within(top).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(top).queryByText(HINT)).not.toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+  })
+
+  it('jeton manquant : son champ est dans le bloc ; validé, la raison et le champ partent', async () => {
+    const readiness: Readiness = { ok: false, reasons: ['credential_missing'], conflicts: [] }
+    const token = { id: 'k1', connection_id: 'c1', forge: 'github', url: 'https://git.example.com', forge_login: null, error_code: null, checked_at: null }
+    let status = 'a_saisir'
+    const calls = mockApi(readiness, {
+      credential: (method, path) => {
+        if (method === 'PUT') status = 'jamais_teste'
+        if (path.endsWith('/test')) {
+          status = 'valide'
+          readiness.reasons = []
+        }
+        return { ...token, status }
+      },
+    })
+    renderPage()
+    const top = await block()
+    await userEvent.type(within(top).getByLabelText('Commentaire du commit'), 'Ma modif')
+    await userEvent.type(await within(top).findByLabelText('Jeton personnel'), 'jeton-invente')
+    await userEvent.click(within(top).getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(button(top)).toBeEnabled())
+    expect(within(top).queryByText('Votre jeton personnel n’est pas saisi.')).not.toBeInTheDocument()
+    expect(within(top).queryByLabelText('Jeton personnel')).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.method !== 'GET' && c.path.startsWith('/api/me/credentials')).map((c) => c.path)).toEqual([
+      '/api/me/credentials/k1',
+      '/api/me/credentials/k1/test',
+    ])
+  })
+
+  it('jeton refusé : le champ est ouvert, avec la raison du refus et « Tester »', async () => {
+    mockApi(
+      { ok: false, reasons: ['credential_not_valid'], conflicts: [] },
+      {
+        credential: () => ({
+          id: 'k1', connection_id: 'c1', forge: 'github', url: 'https://git.example.com', forge_login: 'lea',
+          error_code: 'credential_no_write', checked_at: null, status: 'refuse',
+        }),
+      },
+    )
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByLabelText('Jeton personnel')).toBeInTheDocument()
+    expect(within(top).getByText('Ce jeton n’a pas le droit d’écrire sur le dépôt de l’espace.')).toBeInTheDocument()
+    expect(within(top).getByRole('button', { name: 'Tester le secret' })).toBeEnabled()
+  })
+
+  it('validation en cours : la raison avance seule, puis le bouton s’active', async () => {
+    const running = (left: number) => ({
+      ...STATE,
+      counts: { ...STATE.counts, errors: 0, to_validate: left },
+      queue: left ? { state: 'running', position: 0, ahead: 0, done: 0, total: left } : QUEUE_IDLE,
+    })
+    const readiness: Readiness = {
+      ok: false,
+      reasons: ['validation_pending'],
+      conflicts: [],
+      validation: { errors: 0, errors_outside_draft: 0, to_validate: 8, queue: running(8).queue },
+    }
+    const options: { state: unknown; draft: unknown } = {
+      state: running(8),
+      draft: { ...DRAFT, commit_message: 'Ma modif' },
+    }
+    mockApi(readiness, options)
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByText('Validation en cours : 8 fichiers restent à valider.')).toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+    options.state = running(3)
+    readiness.validation = { errors: 0, errors_outside_draft: 0, to_validate: 3, queue: running(3).queue }
+    expect(
+      await within(top).findByText('Validation en cours : 3 fichiers restent à valider.', undefined, { timeout: 4000 }),
+    ).toBeInTheDocument()
+    options.state = running(0)
+    readiness.reasons = []
+    await waitFor(() => expect(button(top)).toBeEnabled(), { timeout: 4000 })
+  }, 15_000)
+
+  it('deux clics de suite : une seule publication, et l’avancement à côté du bouton', async () => {
+    let finish = () => undefined as void
+    const publishGate = new Promise<void>((resolve) => (finish = resolve))
+    const calls = mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { publishGate, draft: { ...DRAFT, commit_message: 'Ma modif' }, progress: { step: 'fiches', done: 3, total: 9 } },
+    )
+    renderPage()
+    const top = await block()
+    await waitFor(() => expect(button(top)).toBeEnabled())
+    // Le second arrive avant que React n'ait grisé le bouton.
+    fireEvent.click(button(top))
+    fireEvent.click(button(top))
+    expect(await within(top).findByText('Calcul des fiches produites : 3 / 9')).toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+    finish()
+    expect(await screen.findByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'POST' && c.path.endsWith('/draft/publish'))).toHaveLength(1)
+  })
+
+  it('publication refusée : l’erreur est dans le bloc, le commentaire reste, et l’on peut réessayer', async () => {
+    const options: { publishError?: { status: number; body: unknown }; draft: unknown } = {
+      publishError: { status: 409, body: { error: 'branch_changed_conflict' } },
+      draft: { ...DRAFT, commit_message: 'Ma modif' },
+    }
+    const calls = mockApi({ ok: true, reasons: [], conflicts: [] }, options)
+    renderPage()
+    const top = await block()
+    await waitFor(() => expect(button(top)).toBeEnabled())
+    await userEvent.click(button(top))
+    expect(await within(top).findByRole('alert')).toBeInTheDocument()
+    expect(within(top).getByLabelText('Commentaire du commit')).toHaveValue('Ma modif')
+    await waitFor(() => expect(button(top)).toBeEnabled())
+    options.publishError = undefined
+    await userEvent.click(button(top))
+    expect(await screen.findByText('Publié et fusionné sur la base : 1 objet.')).toBeInTheDocument()
+    expect(within(top).queryByRole('alert')).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'POST' && c.path.endsWith('/draft/publish'))).toHaveLength(2)
+  })
+
+  it('brouillon vide : ni nombre, ni invitation à commenter', async () => {
+    mockApi({ ok: false, reasons: ['empty_draft'], conflicts: [] }, { draft: EMPTY_DRAFT })
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByText('Rien à publier : vous n’avez aucune modification en cours.')).toBeInTheDocument()
+    expect(within(top).queryByRole('heading')).not.toBeInTheDocument()
+    expect(within(top).queryByText(HINT)).not.toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+  })
+
+  it('tant que le serveur n’a pas dit ce qui bloque, le bouton attend', async () => {
+    let answer = () => undefined as void
+    const readinessGate = new Promise<void>((resolve) => (answer = resolve))
+    mockApi({ ok: true, reasons: [], conflicts: [] }, { readinessGate, draft: { ...DRAFT, commit_message: 'Ma modif' } })
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByDisplayValue('Ma modif')).toBeInTheDocument()
+    expect(within(top).getByText('Chargement…')).toBeInTheDocument()
+    expect(button(top)).toBeDisabled()
+    answer()
+    await waitFor(() => expect(button(top)).toBeEnabled())
+    expect(within(top).queryByText('Chargement…')).not.toBeInTheDocument()
+  })
+
+  it('ce qui bloque ne se lit pas : l’erreur est dite, et le serveur reste juge', async () => {
+    mockApi(
+      { ok: true, reasons: [], conflicts: [] },
+      { readinessError: { status: 503, body: { error: 'repo_access_lost' } }, draft: { ...DRAFT, commit_message: 'Ma modif' } },
+    )
+    renderPage()
+    const top = await block()
+    expect(await within(top).findByRole('alert')).toBeInTheDocument()
+    await waitFor(() => expect(button(top)).toBeEnabled())
+  })
+
+  it('en anglais', async () => {
+    await i18n.changeLanguage('en')
+    try {
+      mockApi({ ok: false, reasons: ['validation_errors'], conflicts: [] }, { draft: twelve })
+      renderPage()
+      expect(await screen.findByRole('heading', { name: 'Publish 12 changes' })).toBeInTheDocument()
+      expect(await screen.findByText('Write a comment to publish.')).toBeInTheDocument()
+      expect(await screen.findByRole('link', { name: 'See the errors' })).toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage('fr')
+    }
   })
 })

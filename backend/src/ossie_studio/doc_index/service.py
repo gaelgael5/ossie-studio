@@ -53,6 +53,7 @@ from ossie_studio.drafts.store import git_blob_sha
 from ossie_studio.remarks.follow import follow_published_tree
 from ossie_studio.sources.collect_core import crash_detail, log_crash
 from ossie_studio.sources.paths import SOURCES_DIR, is_raw_path
+from ossie_studio.sources.print_upkeep import follow_published_prints
 from ossie_studio.spaces.gitcli import git_argv
 
 log = structlog.get_logger(__name__)
@@ -336,7 +337,10 @@ async def compare_published(
     listing = await tree_listing(cwd, env, head)
     read = blob_reader(cwd, env)
     await _follow_remarks(conn, key, listing, read)
-    return await compare_view(conn, key.published, head, listing, read)
+    result = await compare_view(conn, key.published, head, listing, read)
+    # Après la comparaison : l'entretien lit les manifestes que la vue publie maintenant.
+    await follow_published_prints(conn, key.space_id, key.branch_id, cwd, env, head)
+    return result
 
 
 async def _follow_remarks(

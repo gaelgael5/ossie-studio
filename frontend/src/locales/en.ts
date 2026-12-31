@@ -420,7 +420,17 @@ export const en = {
     homeFeedbackTitle: 'Bugs and feature requests',
     homeFeedbackText:
       'Found a bug or want a new feature? Report it in the project’s GitHub issues, describing the screen involved and what you expected:',
-    semanticSoon: 'The semantic layer is coming in the next tickets.',
+    homeDraft_one: '{{count}} change to publish',
+    homeDraft_other: '{{count}} changes to publish',
+    homeSeeRemarks: 'See my remarks',
+    homeRecentTitle: 'Recently opened',
+    homeRecentEmpty: 'The items you open will appear here.',
+    homeStepsTitle: 'Getting started',
+    homeStepSpace: 'Create a space',
+    homeStepBranch: 'Choose your base branch',
+    homeStepToken: 'Save your personal token',
+    homeStepPublish: 'Create a first item and publish it',
+    homeStepDone: 'Step done',
 
     secretsTitle: 'Secrets',
     secretsIntro:
@@ -773,7 +783,6 @@ export const en = {
     draftBarLabel: 'My draft on this branch',
     draftViewShort: 'View',
     draftShowObjects: 'Show objects',
-    draftToPublish: '{{count}} object(s) to publish',
     draftPublishLinkCount: 'Publish ({{count}})',
     draftViewLabel: 'Branch view',
     draftView_merged: 'With my changes',
@@ -1147,7 +1156,11 @@ export const en = {
     publishConflict: 'in conflict',
     publishCredentialHint: 'To publish, enter then test your personal token.',
     publishComment: 'Commit comment',
+    publishCommentMissing: 'Write a comment to publish.',
     publishCommentHint: 'Kept with your draft: the companion agent can read and write it. You review it before publishing.',
+    publishCount_one: 'Publish {{count}} change',
+    publishCount_other: 'Publish {{count}} changes',
+    publishSeeErrors: 'See the errors',
     publishBlocked: 'What blocks publishing',
     publishNothing: 'Nothing to publish: you have no changes in progress.',
     publishDraftChanged: 'Your draft changed while it was being published: check it, then publish again.',
@@ -3112,6 +3125,10 @@ export const en = {
     accountDeleteReviews: 'Reviews in progress stopped ({{count}}): the publication goes back to the queue.',
     accountDeleteConnections: 'Personal connections deleted',
     accountDeleteConnectionsFollow: 'Personal connections taken over by the successor',
+    accountDeleteConnectionSources_one: 'used by {{count}} published source',
+    accountDeleteConnectionSources_other: 'used by {{count}} published sources',
+    accountDeleteConnectionsCited:
+      'Published sources use these connections: choose a successor to take them over. Without one, those sources could no longer be collected.',
     accountDeleteConnectionKind_forge: 'Forge',
     accountDeleteConnectionKind_database: 'Database',
     accountDeleteSecrets: 'Personal secrets deleted',
@@ -3134,8 +3151,6 @@ export const en = {
     adminLocked: '🔒 administrator',
     defaultBadge: '⭐ default',
     setDefault: 'Set as default',
-    noAccessYet:
-      'You do not have access to any function yet. An administrator must assign you a profile.',
     // Per-type rights in a team profile (ticket e33f145d).
     kindRightsHeading: 'Rights per type',
     kindRightsIntro:
@@ -7523,7 +7538,6 @@ export const en = {
     navNotReady: 'Module coming soon',
     navSpaceLabel: 'Space',
     navContextSoon: 'Space and branch selection coming soon (with spaces and Curation).',
-    navNoSpace: 'No space — create one under “Spaces”.',
     tabTags: 'Tags',
     tabClassificationRules: 'Classification rules',
     governanceClassRulesIntro:
@@ -9095,7 +9109,8 @@ export const en = {
     sourceInError: 'Invalid manifest.',
     sourceConnectionNotInSpace: '“{{slug}}” is not a space connection',
     noSources: 'No source declared on this branch.',
-    noSpaceYet: 'No space. First create a Git space under “Spaces”.',
+    noSpaceIntro: 'No space yet. A space is the Git repository where your work is stored.',
+    createFirstSpace: 'Create my first space',
     noBranchYet: 'No working branch in this space.',
     chooseBaseBranchLink: 'Choose the base branch →',
     sourceSecretNote:

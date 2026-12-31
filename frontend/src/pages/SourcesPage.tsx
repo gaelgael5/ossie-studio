@@ -10,6 +10,7 @@ import { ErrorList } from '../components/ErrorList'
 import { SourceDeleteDialog } from '../components/SourceDeleteDialog'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { Combobox } from '../components/Combobox'
 import { useWorkspace } from '../workspace'
 import { ASSET, RULES, useKindRights } from '../kindRights'
@@ -157,7 +158,7 @@ export function SourcesPage() {
   if (ws.spaces.length === 0) {
     return (
       <Frame>
-        <div className="empty-note">{t('noSpaceYet')}</div>
+        <NoSpaceNote />
       </Frame>
     )
   }

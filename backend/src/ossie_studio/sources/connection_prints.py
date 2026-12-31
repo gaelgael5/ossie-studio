@@ -12,11 +12,13 @@ un administrateur, n'ont enregistrés par Ossie**.
   du manifeste doit être l'une de celles enregistrées pour cet espace, cette branche de
   l'espace et cette source. Sinon l'usage est refusé (`PRINT_MISMATCH`).
 
-L'empreinte couvre ce qui désigne ce qui est lu : la connexion (son identifiant, sa table et
-son propriétaire, en plus du slug cité), le type de la source, puis pour Git le dépôt, la
+L'empreinte couvre ce qui désigne ce qui est lu : la connexion (son identifiant et sa table,
+en plus du slug cité), le type de la source, puis pour Git le dépôt, la
 branche, les répertoires parcourus et exclus, pour une base la base, les schémas et les
-exclusions, pour dbt Cloud l'environnement. Une org Salesforce se lit en entier : sa
-connexion suffit. Le reste du manifeste (libellé, parseurs, propriétaire et domaine des
+exclusions, pour dbt Cloud l'environnement. Une org Salesforce se lit en entier, mais
+la réserve de quota et la lecture des valeurs par record type règlent combien d'appels
+d'API la collecte consomme sur l'org du propriétaire : elles en font partie. Le reste du
+manifeste (libellé, parseurs, propriétaire et domaine des
 contrats, tri, nommage) n'en fait pas partie : le changer hors d'Ossie ne bloque rien.
 
 L'empreinte est un hachage SHA-256 d'une forme canonique de ces paramètres : l'ordre des
@@ -40,7 +42,8 @@ from ossie_studio.sources.manifest import DB_TYPES, DBT_CLOUD_TYPE, GIT_TYPE, SA
 ACCESS_KEYS: Mapping[str, tuple[str, ...]] = {
     GIT_TYPE: ("repository", "branch", "directories", "exclusions"),
     **{engine: ("database", "schemas", "exclusions") for engine in DB_TYPES},
-    SALESFORCE_TYPE: (),
+    # Ce que la collecte consomme du quota d'API quotidien de l'org du propriétaire.
+    SALESFORCE_TYPE: ("quota_reserve_percent", "record_type_values"),
     DBT_CLOUD_TYPE: ("environment_id",),
 }
 
@@ -67,8 +70,9 @@ def access_digest(
         "type": source_type,
         "connection": connection_slug,
         "table": "connections" if isinstance(connection, Connection) else "db_connections",
+        # L'identifiant, pas le propriétaire : une connexion reprise par le successeur de
+        # son propriétaire (`users/departure.py`) garde les empreintes de ses sources.
         "connection_id": str(connection.id),
-        "owner_id": str(connection.owner_id) if connection.owner_id else None,
         "parameters": {k: _canonical(v) for k, v in chosen.items()},
     }
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

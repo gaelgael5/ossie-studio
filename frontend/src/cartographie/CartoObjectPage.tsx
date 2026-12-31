@@ -24,10 +24,12 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { sameFormValue, useFormEdits } from '../formEdits'
 import { CREATE, DELETE, UPDATE, cartoKind, useKindRights } from '../kindRights'
 import { asciiLower } from '../slug'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import type { FieldProblems } from '../referentiels/ValuePanel'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { ArchimateIcon } from './ArchimateIcon'
@@ -107,7 +109,6 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 export function CartoObjectPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   // La fiche d'un objet : son type et sa clé (ticket 421832ee, une clé n'est unique que
   // dans son type) ; sans eux, un nouvel objet.
@@ -121,7 +122,7 @@ export function CartoObjectPage() {
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -187,6 +188,18 @@ function ObjectScreen({ spaceId, branchId, objectRef }: { spaceId: string; branc
           path: detail.data.path,
           title: detail.data.name || detail.data.key,
           properties: remarkProperties(detail.data.schema, t('cartoName'), t('cartoDocumentation')),
+        }
+      : null,
+  )
+  const openedType = types.data?.types.find((ty) => ty.slug === detail.data?.type)
+  useOpenedDocument(
+    spaceId,
+    detail.data && types.data
+      ? {
+          documentType: 'carto_objet',
+          name: detail.data.name || detail.data.key,
+          url: cartoObjectPath(objectRef),
+          context: openedType?.title ?? detail.data.type,
         }
       : null,
   )

@@ -13,10 +13,21 @@ const STATUS_CLASS: Record<PersonalCredential['status'], string> = {
   refuse: 'text-danger',
 }
 
+/** L'ancre du jeton personnel dans la fiche de l'espace : `/spaces/<id>#mon-identifiant`. */
+export const CREDENTIAL_ANCHOR = 'mon-identifiant'
+
 // Mon identifiant personnel pour la forge de l'espace : je ne saisis que mon
 // jeton (forge et URL viennent de la connexion de l'espace), puis je le teste
 // contre le droit d'écriture sur le dépôt. La valeur n'est jamais réaffichée.
-export function CredentialBlock({ spaceId }: { spaceId: string }) {
+export function CredentialBlock({
+  spaceId,
+  compact = false,
+}: {
+  spaceId: string
+  /** Dans le bloc du haut de la page Publier : sans cadre, le champ sur une ligne, déjà
+   * ouvert quand le jeton manque ou est refusé. */
+  compact?: boolean
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
@@ -59,18 +70,34 @@ export function CredentialBlock({ spaceId }: { spaceId: string }) {
 
   const data = cred.data
   if (!data) return null
+  const asked = compact && (data.status === 'a_saisir' || data.status === 'refuse')
+  const title = <p className="panel-label">{t('credentialTitle', { url: data.url })}</p>
+  const testButton = (
+    <button
+      type="button"
+      className="btn"
+      disabled={data.status === 'a_saisir' || test.isPending}
+      onClick={() => {
+        setMessages([])
+        test.mutate(data.id)
+      }}
+    >
+      {t('credentialTest')}
+    </button>
+  )
   return (
-    <div className="panel stack">
-      <p className="panel-label">{t('credentialTitle', { url: data.url })}</p>
+    <div className={compact ? 'stack stack-tight' : 'panel stack'}>
+      {compact ? null : title}
       <ErrorList messages={messages} />
       <div className="row">
+        {compact ? title : null}
         <span className={STATUS_CLASS[data.status]}>{t(`credentialStatus_${data.status}`)}</span>
         {data.forge_login ? <span className="muted">{t('credentialLogin', { login: data.forge_login })}</span> : null}
         {data.error_code ? (
           <span className="text-danger">{t(`errors.${data.error_code}`, { defaultValue: data.error_code })}</span>
         ) : null}
       </div>
-      {editing ? (
+      {editing || asked ? (
         <form
           className="field-inline"
           onSubmit={(e) => {
@@ -90,24 +117,17 @@ export function CredentialBlock({ spaceId }: { spaceId: string }) {
           <button type="submit" className="btn btn-primary" disabled={!value.trim() || save.isPending}>
             {t('save')}
           </button>
+          {asked && data.status === 'refuse' ? testButton : null}
         </form>
       ) : null}
-      <div className="row">
-        <button type="button" className="btn" onClick={() => setEditing((v) => !v)}>
-          {t('credentialEnter')}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={data.status === 'a_saisir' || test.isPending}
-          onClick={() => {
-            setMessages([])
-            test.mutate(data.id)
-          }}
-        >
-          {t('credentialTest')}
-        </button>
-      </div>
+      {asked ? null : (
+        <div className="row">
+          <button type="button" className="btn" onClick={() => setEditing((v) => !v)}>
+            {t('credentialEnter')}
+          </button>
+          {testButton}
+        </div>
+      )}
     </div>
   )
 }

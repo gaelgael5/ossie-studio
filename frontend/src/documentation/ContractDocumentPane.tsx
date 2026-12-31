@@ -6,6 +6,7 @@ import { OriginLink } from '../navigation/origin'
 import { DirectoryTrail } from './DocumentPane'
 import { NatureIcon } from './NatureIcon'
 import { useSpaceCapabilities } from '../spaceCapabilities'
+import { useOpenedDocument } from '../search/recents'
 
 // Un document d'un contrat, ouvert depuis le répertoire virtuel « Contrats » (ticket
 // cdebc9cc). Il s'affiche comme dans l'espace Contrats — avec le même composant — et s'y
@@ -31,6 +32,17 @@ export function ContractDocumentPane({
   const { t } = useTranslation()
   const editable = useSpaceCapabilities(spaceId).can('contrats:write')
   const contract = document.contract
+  useOpenedDocument(
+    spaceId,
+    contract
+      ? {
+          documentType: 'contrat_document',
+          name: document.title || contract.document,
+          url: contratDocumentPath(contract.key, contract.document),
+          context: contract.name,
+        }
+      : null,
+  )
   if (!contract) return null
   return (
     <section className="doc-pane" aria-label={document.title}>

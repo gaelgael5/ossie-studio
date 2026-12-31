@@ -313,12 +313,15 @@ function FileRow({ file }: { file: PublicationFile }) {
 }
 
 export function PublicationFiles({
+  id,
   state,
   filter,
   onFilter,
   query,
   onQuery,
 }: {
+  /** Pour y mener par un lien. */
+  id?: string
   state: PublicationState
   filter: PublicationFilter
   onFilter: (f: PublicationFilter) => void
@@ -327,7 +330,7 @@ export function PublicationFiles({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="stack stack-tight">
+    <div id={id} className="stack stack-tight">
       <section className="panel publish-filters">
         <span className="panel-label">{t('pubShow')}</span>
         <div className="curation-filters" role="group" aria-label={t('pubFiltersLabel')}>

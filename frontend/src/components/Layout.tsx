@@ -4,11 +4,15 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, sessionCapabilities } from '../apiClient'
 import { useSession } from '../hooks'
+import { errorMessages } from '../errors'
 import { CultureSelector } from '../CultureSelector'
 import { useWorkspace } from '../workspace'
 import { DraftBar, DraftViewSelect, draftQuery } from './DraftBar'
 import { useBranchHead } from '../useBranchHead'
 import { Brand, useAppTitle } from './Brand'
+import { useNoSpace } from './NoSpaceNote'
+import { BarSelect } from './BarSelect'
+import { useBarFit } from './useBarFit'
 import { CompanionDock } from '../companion/CompanionDock'
 import { CompanionToggle } from '../companion/CompanionToggle'
 import { CompanionProvider, useCompanion } from '../companion/CompanionProvider'
@@ -123,11 +127,12 @@ function BranchDraftBar() {
   return <DraftBar spaceId={ws.spaceId} branchId={ws.branchId} />
 }
 
-/** Vue de la branche et publication, dans le menu du haut (ticket e7e377b0). La vue
- * de la branche : seulement sur les écrans d'une branche (`shown`). Le nombre de
- * modifications et le lien Publier : sur toutes les pages, dès qu'un espace et une
- * branche sont choisis (Gael, 07/12/2026 : « je voudrais le voir tout le temps » ;
- * il n'apparaissait qu'en revenant à l'accueil). */
+/** Vue de la branche et publication, dans la barre du haut. La vue de la branche (ticket
+ * e7e377b0) : seulement sur les écrans d'une branche (`shown`). « Publier (N) » : sur toutes
+ * les pages, dès qu'un espace et une branche sont choisis (Gael, 07/12/2026 : « je voudrais
+ * le voir tout le temps » ; il n'apparaissait qu'en revenant à l'accueil). Un bouton de la
+ * barre, et non plus une ligne du menu de l'utilisateur (Gael, 30/12/2026) : rangé sous
+ * l'adresse mail, on ne le trouvait pas. */
 function useBranchDraft() {
   const ws = useWorkspace()
   const { pathname } = useLocation()
@@ -144,10 +149,17 @@ function useBranchDraft() {
 function WorkspaceChips() {
   const { t } = useTranslation()
   const ws = useWorkspace()
+  const noSpace = useNoSpace()
   if (ws.spaces.length === 0) {
+    // Même règle que les écrans (`NoSpaceNote`) : « aucun espace » seulement une fois la liste lue.
+    const title = ws.spacesError
+      ? errorMessages(t, ws.spacesError).join(' ')
+      : ws.knownSpaceId === null
+        ? noSpace.text
+        : t('loading')
     return (
       <>
-        <span className="ctx-chip" aria-disabled="true" title={t('navNoSpace')}>
+        <span className="ctx-chip" aria-disabled="true" title={title}>
           {t('navSpaceLabel')}
           {' : —'}
         </span>
@@ -157,22 +169,36 @@ function WorkspaceChips() {
   // Pas de choix de branche dans l'en-tête (Gael, 07/12/2026 : « s'il faut l'afficher,
   // c'est dans la publication ») : l'application suit la branche regardée de l'espace,
   // réglée dans sa fiche (onglet Branches) ; la page Publier dit sur quelle branche on publie.
+  const label = (name: string) => `${t('navSpaceLabel')} : ${name}`
+  const current = ws.spaces.find((s) => s.id === ws.spaceId)?.name ?? '—'
   return (
-    <>
-      <select
-        className="ctx-select"
-        aria-label={t('navSpaceLabel')}
-        value={ws.spaceId ?? ''}
-        onChange={(e) => ws.setSpace(e.target.value)}
-      >
-        {ws.spaces.map((s) => (
-          <option key={s.id} value={s.id}>
-            {`${t('navSpaceLabel')} : ${s.name}`}
-          </option>
-        ))}
-      </select>
-    </>
+    <BarSelect
+      aria-label={t('navSpaceLabel')}
+      title={label(current)}
+      value={ws.spaceId ?? ''}
+      onChange={(e) => ws.setSpace(e.target.value)}
+      face={
+        <>
+          <span className="bar-space-label">{label('')}</span>
+          <span className="bar-space-name">{current}</span>
+        </>
+      }
+    >
+      {ws.spaces.map((s) => (
+        <option key={s.id} value={s.id}>
+          {label(s.name)}
+        </option>
+      ))}
+    </BarSelect>
   )
+}
+
+/** Les initiales d'une adresse mail, pour la pastille de la barre : « lea.martin@… » → LM,
+ * « lea@… » → LE. */
+export function initials(email: string): string {
+  const name = email.split('@')[0]
+  const words = name.split(/[._+-]+/).filter(Boolean)
+  return (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase()
 }
 
 function AppNav({
@@ -190,6 +216,8 @@ function AppNav({
   const branchDraft = useBranchDraft()
   const companion = useCompanion()
   const userRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLElement>(null)
+  useBarFit(barRef)
   // Remarques où l'on est tagué (epic « Remarques », ticket 4) : sans le droit sur aucun
   // espace, ni enveloppe ni menu.
   const canRemarks = can(REMARKS_CAPABILITY)
@@ -225,7 +253,7 @@ function AppNav({
   const aboutItems = ABOUT_NAV.filter((item) => item.to && can(item.capability))
 
   return (
-    <nav className="topnav" aria-label={appTitle}>
+    <nav className="topnav" aria-label={appTitle} ref={barRef}>
       <Brand home />
       <div className="topnav-menu">
         {MAIN_NAV.map((item) => {
@@ -270,6 +298,14 @@ function AppNav({
         {branchDraft.shown ? (
           <DraftViewSelect spaceId={branchDraft.spaceId as string} branchId={branchDraft.branchId as string} />
         ) : null}
+        {branchDraft.count > 0 ? (
+          <Link
+            to={`/spaces/${branchDraft.spaceId}/branches/${branchDraft.branchId}/publish`}
+            className="topnav-publish"
+          >
+            {t('draftPublishLinkCount', { count: branchDraft.count })}
+          </Link>
+        ) : null}
         <div className="topnav-dropdown" ref={userRef}>
           <button
             type="button"
@@ -278,29 +314,20 @@ function AppNav({
             aria-expanded={userOpen}
             onClick={() => setUserOpen((v) => !v)}
           >
-            {userEmail}
+            <span className="topnav-user-mail">{userEmail}</span>
+            <span className="topnav-user-initials" aria-hidden="true" title={userEmail}>
+              {initials(userEmail)}
+            </span>
             <RemarksEnvelope count={unreadRemarks} />
-            {branchDraft.count > 0 ? (
-              <span className="topnav-badge" aria-label={t('draftToPublish', { count: branchDraft.count })}>
-                {branchDraft.count}
-              </span>
-            ) : null}
             {' ▾'}
           </button>
           {userOpen ? (
             <div className="topnav-dropdown-menu" role="menu">
-              {branchDraft.count > 0 ? (
-                <>
-                  <Link
-                    to={`/spaces/${branchDraft.spaceId}/branches/${branchDraft.branchId}/publish`}
-                    role="menuitem"
-                    className="menuitem-strong"
-                  >
-                    {t('draftPublishLinkCount', { count: branchDraft.count })}
-                  </Link>
-                  <hr className="menu-sep" />
-                </>
-              ) : null}
+              {/* La barre n'en montre que les initiales quand la place manque. */}
+              <div className="menu-mail" role="presentation">
+                {userEmail}
+              </div>
+              <hr className="menu-sep" />
               {canRemarks ? (
                 <Link
                   to={MY_REMARKS_PATH}

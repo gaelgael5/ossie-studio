@@ -345,15 +345,56 @@ input[type='radio'] {
   max-width: 240px;
   cursor: pointer;
 }
-/* La vue de la branche (ticket 829b452b) : ses noms sont plus longs que ceux d'un espace et
-   se lisent en entier ; sur un petit écran, la liste ne dépasse pas la barre. */
-.ctx-select.ctx-select-view {
-  max-width: 100%;
-}
 .ctx-select:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
+/*
+ * Listes de la barre du haut, espace et vue (composant BarSelect) : la liste du navigateur,
+ * transparente, est posée sur le dessin. Elle garde ses couleurs pour ses lignes dépliées.
+ */
+.bar-select {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+.bar-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  max-width: none;
+  opacity: 0;
+}
+.bar-select-face {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: none;
+  white-space: nowrap;
+}
+.bar-select select:focus-visible + .bar-select-face {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.bar-select-arrow {
+  margin-left: 6px;
+}
+.bar-space-label {
+  white-space: pre;
+}
+/* Le nom entier est dans la liste et au survol. */
+.bar-space-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* L'icône ne sert qu'à remplacer le nom de la vue par défaut. */
+.bar-select-face svg {
+  display: none;
+}
+
 /* Sélecteur de langue : libellé + cartouche, dans les deux barres hautes. */
 .lang-select {
   display: inline-flex;
@@ -379,6 +420,44 @@ input[type='radio'] {
   color: var(--nav-fg-active);
   font-size: 0.9rem;
   white-space: nowrap;
+}
+.topnav-user-initials {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--nav-chip-bg);
+  color: var(--nav-chip-fg);
+  border: 1px solid var(--nav-chip-border);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/*
+ * La barre manque de place : ses réductions, dans l'ordre où elles s'ajoutent
+ * (`useBarFit`, qui mesure et pose `data-fit`). L'adresse et le nom de l'application
+ * restent lus par un lecteur d'écran : voir `.sr-only`.
+ */
+.topnav[data-fit~='mail'] .topnav-user-initials {
+  display: inline-flex;
+}
+.topnav[data-fit~='view'] .bar-view-default,
+.topnav[data-fit~='space'] .bar-space-label,
+.topnav[data-fit~='search'] .gs-button-kbd {
+  display: none;
+}
+.topnav[data-fit~='view'] .bar-select-face svg {
+  display: block;
+}
+.topnav[data-fit~='space'] .topnav-item {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+/* Dernier palier : un nom d'espace long ne doit pas coûter une seconde ligne. */
+.topnav[data-fit~='brand'] .bar-space-name {
+  max-width: 96px;
 }
 
 .topnav-dropdown {
@@ -2950,7 +3029,9 @@ td .raw-ref-menu {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.sr-only {
+.sr-only,
+.topnav[data-fit~='mail'] .topnav-user-mail,
+.topnav[data-fit~='brand'] .topnav-brand-name {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -4324,8 +4405,22 @@ td.cell-error {
   min-width: 180px;
 }
 
-/* Publication dans le menu de l'utilisateur (ticket e7e377b0) : une pastille
-   signale qu'il y a un brouillon à publier. */
+/* « Publier (N) » : le bouton plein de la barre, dans la couleur de son texte actif, que
+   le style de l'espace garde lisible sur elle. */
+.topnav-publish {
+  background: var(--nav-fg-active);
+  color: var(--nav-bg);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.topnav-publish:hover {
+  text-decoration: underline;
+}
+/* Un nombre à voir, dans la barre du haut ou l'un de ses menus. */
 .topnav-badge {
   display: inline-block;
   margin-left: 6px;
@@ -4339,6 +4434,13 @@ td.cell-error {
 }
 .topnav-dropdown-menu .menuitem-strong {
   font-weight: 700;
+}
+.topnav-dropdown-menu .menu-mail {
+  padding: 8px 12px;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 .topnav-dropdown-menu .menu-sep {
   margin: 4px 0;
@@ -6227,6 +6329,91 @@ urban-class {
   max-width: 320px;
 }
 
+/* Accueil : les étapes de départ, ce qui attend la personne, ses derniers éléments ouverts.
+   Même largeur que l'encart du bas : une colonne, lue de haut en bas. */
+.home-blocks {
+  display: grid;
+  gap: 20px;
+  max-width: 720px;
+}
+.home-blocks > .panel {
+  margin: 0;
+}
+.home-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.home-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.home-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.home-step.done {
+  color: var(--muted);
+}
+.home-step-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 0.82rem;
+}
+.home-step.done .home-step-mark {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.home-waiting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.home-waiting-line + .home-waiting-line {
+  margin-top: 12px;
+}
+.home-recent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.home-recent:hover {
+  background: var(--bg);
+}
+.home-recent-name,
+.home-recent-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-recent-name {
+  font-weight: 500;
+}
+.home-recent:hover .home-recent-name {
+  text-decoration: underline;
+}
+.home-recent-meta {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 /* Accueil : où signaler bugs et demandes d'évolution (ticket 6fcefecf). */
 .home-feedback {
   margin-top: 24px;
@@ -6617,23 +6804,27 @@ body.split-dragging {
 .publish-detail-warning {
   border-left-color: var(--warn-fg);
 }
-.publish-bottom {
+/* Le bloc du haut : ce qui bloque, le commentaire et le bouton, la règle d'or à côté. */
+.publish-head {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
 @media (max-width: 900px) {
-  .publish-bottom {
+  .publish-head {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 /* Le commentaire du commit occupe toute sa colonne (Gael : « la fenêtre de commentaire
    plus large »), et ne s'agrandit qu'en hauteur : élargi à la main, il débordait du cadre. */
-.panel-form.publish-comment-form {
+.panel-form.publish-form {
   max-width: none;
 }
-.publish-comment-form .textarea {
+.publish-head > .panel {
+  margin-block: 0;
+}
+.publish-form .textarea {
   resize: vertical;
 }
 .publish-blocked {
@@ -6647,8 +6838,27 @@ body.split-dragging {
   margin: 0 0 6px;
   font-weight: 700;
 }
+.publish-form .section-title,
 .publish-golden-rule .section-title {
   margin: 0;
+}
+/* Le jeton, dans le bloc du haut : une ligne pour son état, une pour son champ. */
+.publish-credential {
+  border-left: 3px solid var(--warn-border);
+  padding-left: 12px;
+}
+.publish-credential p {
+  margin: 0;
+}
+/* Une raison et le lien vers l'endroit où elle se règle, sur la même ligne s'il y a la place. */
+.publish-reason {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.publish-reason-link {
+  color: inherit;
+  font-weight: 700;
 }
 
 /* File des publications et traitement (ticket 64a91c1c) : la file à gauche, le

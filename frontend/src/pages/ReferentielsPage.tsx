@@ -10,7 +10,9 @@ import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { asciiLower } from '../slug'
 import { UnsavedProvider, useDirty, useSaveDirty, useSaveShortcut, useSwitchGuard, useUnsaved } from '../referentiels/unsaved'
 import SchemaEditor from '../referentiels/SchemaEditor'
@@ -71,13 +73,12 @@ function useBranch(): { spaceId: string; branchId: string } | null {
 }
 
 export function ReferentielsPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const branch = useBranch()
   if (!branch) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -321,6 +322,10 @@ function ReferentielView({
     enabled: !deleted,
   })
   const data = detail.data
+  useOpenedDocument(
+    spaceId,
+    data ? { documentType: 'referentiel_modele', name: data.title || name, url: refPath(name) } : null,
+  )
   // Interne sans le droit de le modifier : consultable seulement (ticket 46a4c5cb).
   const readOnly = !data || data.readonly || !canWrite || (Boolean(data.internal) && !canInternal)
   return (

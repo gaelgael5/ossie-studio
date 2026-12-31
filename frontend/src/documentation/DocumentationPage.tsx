@@ -5,6 +5,7 @@ import { api } from '../apiClient'
 import type { DocumentationDocument, DocumentationNature } from '../apiClient'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { SplitPane } from '../components/SplitPane'
 import { errorMessages } from '../errors'
 import { OriginBack } from '../navigation/origin'
@@ -58,7 +59,7 @@ export function DocumentationPage() {
     return (
       <main>
         <h1 className="page-title">{t('documentationTitle')}</h1>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }

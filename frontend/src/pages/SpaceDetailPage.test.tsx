@@ -19,11 +19,12 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function stub(branches: unknown[], viewed: string | null, spaceCaps: string[] = ['spaces:read']): string[] {
+function stub(branches: unknown[], viewed: string | null, spaceCaps: string[] = ['spaces:read'], pending?: string): string[] {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn((path: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
+    if (pending && path.endsWith(pending)) return new Promise(() => {})
     let body: unknown = {}
     if (path === '/api/spaces/s1/me') body = { capabilities: spaceCaps }
     else if (path === '/api/spaces/s1/rights') body = { rights: [] }
@@ -44,7 +45,7 @@ function stub(branches: unknown[], viewed: string | null, spaceCaps: string[] = 
   return calls
 }
 
-function renderPage({ withWorkspace = false } = {}) {
+function renderPage({ withWorkspace = false, address = '/spaces/s1' } = {}) {
   const page = (
     <Routes>
       <Route path="/spaces/:spaceId" element={<SpaceDetailPage />} />
@@ -52,7 +53,7 @@ function renderPage({ withWorkspace = false } = {}) {
   )
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={['/spaces/s1']}>{withWorkspace ? <WorkspaceProvider>{page}</WorkspaceProvider> : page}</MemoryRouter>
+      <MemoryRouter initialEntries={[address]}>{withWorkspace ? <WorkspaceProvider>{page}</WorkspaceProvider> : page}</MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -290,5 +291,47 @@ describe('SpaceDetailPage : fiches produites (ticket 79eb7c44)', () => {
     renderPage()
     await screen.findByRole('tab', { name: 'Plugins' })
     expect(screen.queryByRole('tab', { name: 'Fiches produites' })).toBeNull()
+  })
+})
+
+// Étape « Enregistrer votre jeton personnel » de l'accueil : le bloc du jeton est en bas de la fiche.
+describe('SpaceDetailPage : lien vers le jeton personnel', () => {
+  const scrolled = vi.fn()
+  const native = window.Element.prototype.scrollIntoView
+  afterEach(() => {
+    window.Element.prototype.scrollIntoView = native
+  })
+  const track = () => {
+    scrolled.mockReset()
+    window.Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled(this.id)
+    }
+  }
+
+  it('avec l’ancre : la fiche s’ouvre sur « Mon identifiant de publication »', async () => {
+    await i18n.changeLanguage('fr')
+    stub([MAIN], 'b1')
+    track()
+    renderPage({ address: '/spaces/s1#mon-identifiant' })
+    const heading = await screen.findByRole('heading', { name: 'Mon identifiant de publication' })
+    expect(heading.closest('section')).toHaveAttribute('id', 'mon-identifiant')
+    await waitFor(() => expect(scrolled).toHaveBeenLastCalledWith('mon-identifiant'))
+  })
+
+  it('des versions qui tardent n’empêchent pas d’y arriver', async () => {
+    await i18n.changeLanguage('fr')
+    stub([MAIN], 'b1', ['spaces:read'], '/versions')
+    track()
+    renderPage({ address: '/spaces/s1#mon-identifiant' })
+    await waitFor(() => expect(scrolled).toHaveBeenLastCalledWith('mon-identifiant'))
+  })
+
+  it('sans l’ancre : la fiche reste en haut', async () => {
+    await i18n.changeLanguage('fr')
+    stub([MAIN], 'b1')
+    track()
+    renderPage()
+    await screen.findByRole('heading', { name: 'Versions' })
+    expect(scrolled).not.toHaveBeenCalled()
   })
 })

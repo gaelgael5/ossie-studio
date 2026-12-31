@@ -7,6 +7,7 @@ import { errorMessages } from '../errors'
 import { BusyButton } from '../components/BusyButton'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { useWorkspace } from '../workspace'
 import SchemaEditor from '../referentiels/SchemaEditor'
 import { ModelInspector } from '../referentiels/ModelInspector'
@@ -30,10 +31,9 @@ import { EditsChangedElsewhere } from '../components/EditsChangedElsewhere'
 // de Gael) : sans lui, tout est en lecture seule.
 
 export function DefinitionModelSection() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   if (!ws.spaceId || !ws.branchId) {
-    return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>
+    return ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />
   }
   return <ModelScreen spaceId={ws.spaceId} branchId={ws.branchId} />
 }

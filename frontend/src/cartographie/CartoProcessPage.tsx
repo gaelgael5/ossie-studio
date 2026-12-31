@@ -14,15 +14,17 @@ import type { ExposeControls } from '../snapshots/ExposeButton'
 import { STRETCHED_CLASS, SaveIconButton, StretchButton, useWorkStretch } from './workStretch'
 import { ErrorList } from '../components/ErrorList'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { DIAGRAM_BPMN, UPDATE, diagramKind, useKindRights } from '../kindRights'
 import { DomainChip, useCanPlace, useDomainBackPath } from './PlaceInDomain'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { cartoObjectPath } from './ObjectsTab'
 import { AttachProcessDialog, AttachPrompt } from './ProcessDialogs'
 import { AttachDialog } from './AttachDialog'
 import { ProcessEditor } from './ProcessEditor'
-import { PROCESSES_TAB_PATH } from './ProcessesTab'
+import { PROCESSES_TAB_PATH, cartoProcessPath } from './ProcessesTab'
 import { AttachableTypes, detailChoices, useTypesAccepting } from './detailStandards'
 import { RelateDialog } from './RelateDialog'
 import { DiagramExportDialog } from './DiagramExport'
@@ -58,13 +60,12 @@ const RELATION_ACTION = 'relation'
 const KNOWN_RELATIONS = ['Assignment', 'Access', 'Serving', 'Aggregation']
 
 export function CartoProcessPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key = '' } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -118,6 +119,10 @@ function ProcessScreen({ spaceId, branchId, processKey }: { spaceId: string; bra
     queryKey: ['carto-process', spaceId, branchId, processKey],
     queryFn: () => api.getCartoProcess(spaceId, branchId, processKey),
   })
+  useOpenedDocument(
+    spaceId,
+    process.data ? { documentType: 'processus', name: process.data.name || processKey, url: cartoProcessPath(processKey) } : null,
+  )
   // La `bpmn:documentation` du processus (ticket 000d3a27) : le panneau du composant ne la
   // montre pas (il montre celle de l'élément sélectionné).
   const description = useDiagramDescription(process.data?.description)

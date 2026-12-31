@@ -10,8 +10,10 @@ import { ErrorList } from '../components/ErrorList'
 import { EnumMembersTable } from '../components/EnumMembersTable'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { CREATE, DATASET, DELETE, DOMAIN, UPDATE, useKindRights } from '../kindRights'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import { DomainDiagrams } from './AddedDiagrams'
 import { DomainLinks } from './DomainLinks'
 import { DomainMetrics } from './DomainMetrics'
@@ -40,11 +42,10 @@ function useBranch(): { spaceId: string; branchId: string } | null {
 }
 
 function NoBranch() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   return (
     <main>
-      {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+      {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
     </main>
   )
 }
@@ -769,6 +770,10 @@ function DomainScreen({ spaceId, branchId, name }: { spaceId: string; branchId: 
     onError: (err) => setMessages(errorMessages(t, err)),
   })
   const domain = detail.data
+  useOpenedDocument(
+    spaceId,
+    domain ? { documentType: 'domaine', name: domain.label || name, url: `/domaines/${encodeURIComponent(name)}` } : null,
+  )
   const consultable = domain?.datasets.filter((d) => d.consultable) ?? []
   const virtual = domain?.datasets.filter((d) => !d.consultable) ?? []
   const linksOf = (dataset: string) =>

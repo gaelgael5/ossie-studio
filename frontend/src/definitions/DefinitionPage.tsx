@@ -19,9 +19,11 @@ import { IconButton } from '../components/IconButton'
 import { LabelSlugFields, useLabelSlug } from '../components/LabelSlugFields'
 import { MarkdownView } from '../components/MarkdownView'
 import { NoBranchNote } from '../components/NoBranchNote'
+import { NoSpaceNote } from '../components/NoSpaceNote'
 import { lazyChunk } from '../lazyChunk'
 import { UnsavedProvider, useSaveShortcut, useUnsaved } from '../referentiels/unsaved'
 import { useWorkspace } from '../workspace'
+import { useOpenedDocument } from '../search/recents'
 import {
   CultureSelect,
   DefinitionCulturesEditor,
@@ -73,13 +75,12 @@ function culturesKey(cultures: Record<string, string>): string {
 }
 
 export function DefinitionPage() {
-  const { t } = useTranslation()
   const ws = useWorkspace()
   const { key } = useParams()
   if (!ws.spaceId || !ws.branchId) {
     return (
       <main>
-        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <div className="empty-note">{t('noSpaceYet')}</div>}
+        {ws.spaceId ? <NoBranchNote spaceId={ws.spaceId} /> : <NoSpaceNote />}
       </main>
     )
   }
@@ -105,6 +106,12 @@ function DefinitionScreen({
     queryFn: () => api.getDefinition(spaceId, branchId, definitionKey!),
     enabled: definitionKey !== null,
   })
+  useOpenedDocument(
+    spaceId,
+    definitionKey !== null && detail.data
+      ? { documentType: 'definition', name: detail.data.term || definitionKey, url: definitionPath(definitionKey) }
+      : null,
+  )
   // Les cultures gérées (Réglages) : les menus de culture ne proposent qu'elles, et la
   // culture d'une nouvelle définition en dépend. Illisibles : aucune restriction.
   const managed = useManagedCultures(spaceId, branchId)
