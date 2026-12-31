@@ -1,6 +1,6 @@
-# Stack d'installation d'Ossie-studio : les images publiées par la CI (README, « Images
-# publiées »). Rien ne se construit sur la machine, et les données vivent dans des volumes
-# nommés : la stack ne dépend d'aucun chemin du disque. Faite pour une stack Komodo,
+# Stack d'installation d'Ossie-studio : les images publiées par la CI (CONTRIBUTING.md du
+# dépôt, « Images publiées »). Rien ne se construit sur la machine, et les données vivent dans
+# des volumes nommés : la stack ne dépend d'aucun chemin du disque. Faite pour une stack Komodo,
 # utilisable telle quelle avec `docker compose`. Mode d'emploi : deploy/README.md.
 #
 # Seul le frontend est publié (OSSIE_PORT) : il sert l'interface et relaie /api, /auth et

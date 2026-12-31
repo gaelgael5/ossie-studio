@@ -1,5 +1,5 @@
 # Azure Pipelines : copie la branche `main` de GitHub dans ce dépôt Azure Repos, par le
-# bouton « Run pipeline ». Réglage : README, « Copier le code vers Azure Repos ».
+# bouton « Run pipeline ». Réglage : CONTRIBUTING.md, « Copier le code vers Azure Repos ».
 #
 # Ce fichier vit sur GitHub et arrive sur Azure avec le reste du code : la toute première
 # copie se fait donc depuis un poste, avec scripts/copier-vers-azure.sh.

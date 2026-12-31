@@ -54,8 +54,8 @@ voir [Activer la passerelle](#activer-la-passerelle).
 ### Images d'un registre interne
 
 Par défaut, les images viennent des registres publics. Quand la machine ne peut pas les
-joindre, ou que les images sont construites en interne (README du dépôt, « Copier le code
-vers Azure Repos »), trois variables disent où les prendre :
+joindre, ou que les images sont construites en interne (`CONTRIBUTING.md` du dépôt,
+« Copier le code vers Azure Repos »), trois variables disent où les prendre :
 
 | Variable | Images | Sans elle |
 |---|---|---|

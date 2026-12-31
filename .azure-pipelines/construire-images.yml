@@ -1,6 +1,6 @@
 # Azure Pipelines : construit les images d'Ossie (backend, frontend) et les envoie dans un
 # registre interne, après chaque copie de `main` (copier-depuis-github.yml ou le script lancé
-# d'un poste). Réglage : README, « Copier le code vers Azure Repos ».
+# d'un poste). Réglage : CONTRIBUTING.md, « Copier le code vers Azure Repos ».
 #
 # Le registre n'est pas écrit ici : c'est la connexion de service `registre-ossie`, à créer
 # dans le projet Azure DevOps, qui porte son adresse et son compte. Images envoyées :
