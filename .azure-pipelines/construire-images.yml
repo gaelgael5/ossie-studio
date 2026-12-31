@@ -1,0 +1,68 @@
+# Azure Pipelines : construit les images d'Ossie (backend, frontend) et les envoie dans un
+# registre interne, après chaque copie de `main` (copier-depuis-github.yml ou le script lancé
+# d'un poste). Réglage : README, « Copier le code vers Azure Repos ».
+#
+# Le registre n'est pas écrit ici : c'est la connexion de service `registre-ossie`, à créer
+# dans le projet Azure DevOps, qui porte son adresse et son compte. Images envoyées :
+#   <registre>/ossie/ossie-studio-backend et <registre>/ossie/ossie-studio-frontend,
+# taguées `sha-<commit court de GitHub>`, comme celles de la CI de GitHub, et `latest`.
+
+trigger:
+  # Une seule construction à la fois : une plus ancienne ne reprend pas `latest`.
+  batch: true
+  branches:
+    include:
+      - main
+
+jobs:
+  - job: images
+    pool:
+      vmImage: ubuntu-latest
+
+    strategy:
+      matrix:
+        backend:
+          composant: backend
+        frontend:
+          composant: frontend
+
+    steps:
+      - checkout: self
+        fetchDepth: 1
+
+      - bash: |
+          set -euo pipefail
+          commit="$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)')"
+          if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "##vso[task.logissue type=error]Le dernier commit de main n'est pas une copie de GitHub : aucune image construite. Reporter ce commit sur GitHub, puis relancer la copie."
+            exit 1
+          fi
+          echo "##vso[task.setvariable variable=sourceCommit]$commit"
+          echo "##vso[task.setvariable variable=imageVersion]sha-${commit:0:7}"
+          echo "##vso[task.setvariable variable=buildDate]$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        displayName: Version des images
+
+      # `build` puis `push`, et non `buildAndPush`, qui ignore `arguments`. Ceux-ci donnent à la
+      # page « À propos » la branche, le commit et la date.
+      - task: Docker@2
+        displayName: Construire $(composant)
+        inputs:
+          command: build
+          containerRegistry: registre-ossie
+          repository: ossie/ossie-studio-$(composant)
+          Dockerfile: $(composant)/Dockerfile
+          buildContext: $(composant)
+          arguments: --build-arg BUILD_BRANCH=main --build-arg BUILD_COMMIT=$(sourceCommit) --build-arg BUILD_DATE=$(buildDate)
+          tags: |
+            $(imageVersion)
+            latest
+
+      - task: Docker@2
+        displayName: Envoyer $(composant)
+        inputs:
+          command: push
+          containerRegistry: registre-ossie
+          repository: ossie/ossie-studio-$(composant)
+          tags: |
+            $(imageVersion)
+            latest

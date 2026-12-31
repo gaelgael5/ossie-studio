@@ -100,6 +100,54 @@ et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub en lecture/écriture), et en opt
 variable `DOCKERHUB_NAMESPACE` (organisation ; par défaut l'utilisateur). Le tag de
 release doit suivre la forme `vMAJEUR.MINEUR.CORRECTIF`.
 
+## Copier le code vers Azure Repos
+
+Quand une installation doit construire les images depuis un code hébergé sur Azure,
+`scripts/copier-vers-azure.sh` copie la branche `main` de GitHub vers la branche `main`
+d'un dépôt Azure Repos. Le développement reste sur GitHub.
+
+```bash
+# Une seule fois, vers un dépôt Azure créé vide (sans README) :
+git remote add azure https://dev.azure.com/<organisation>/<projet>/_git/<dépôt>
+# À chaque version à livrer :
+scripts/copier-vers-azure.sh
+```
+
+- **Connexion** : celle de git sur le poste. Sur une machine sans écran, un jeton d'accès
+  personnel Azure (droit « Code : lecture et écriture ») dans `AZURE_DEVOPS_EXT_PAT`.
+- **Contenu** : les fichiers de `main`, sans l'historique de GitHub. Une copie est un
+  commit sur Azure, dont le message donne le commit d'origine (`Source-Commit`).
+- **Sens unique** : un commit fait directement sur la branche `main` d'Azure arrête la
+  copie, pour ne pas l'effacer. Un fichier propre à Azure (`azure-pipelines.yml`…) se met
+  sur GitHub, ou sur une autre branche ou un autre dépôt d'Azure.
+
+Lancer la copie depuis Azure, par un bouton : le pipeline
+`.azure-pipelines/copier-depuis-github.yml` lance ce même script, sans jeton à créer.
+
+1. Faire la première copie depuis un poste (ci-dessus) : elle apporte le fichier du pipeline.
+2. Azure DevOps › Pipelines › New pipeline › Azure Repos Git › le dépôt › Existing Azure
+   Pipelines YAML file › `/.azure-pipelines/copier-depuis-github.yml` › Save.
+3. Project settings › Repositories › le dépôt › Security : donner « Contribute » à
+   l'identité « `<projet>` Build Service (`<organisation>`) ».
+4. Ensuite, à chaque version à livrer : Run pipeline.
+
+Construire les images après chaque copie : le pipeline
+`.azure-pipelines/construire-images.yml` les envoie dans un registre interne, taguées
+`sha-<commit>` (le commit de GitHub) et `latest`.
+
+1. Project settings › Service connections › New service connection › Docker Registry ›
+   Azure Container Registry : choisir le registre, et nommer la connexion `registre-ossie`.
+   L'adresse du registre et son compte ne sont écrits que là.
+2. Créer le pipeline comme le précédent, avec `/.azure-pipelines/construire-images.yml`, et
+   le lancer une fois à la main : Azure demande d'autoriser l'accès à la connexion (Permit).
+3. Ensuite il part tout seul à chaque copie.
+
+Pour installer Ossie avec ces images : `OSSIE_REGISTRY=<registre>.azurecr.io/ossie` et
+`OSSIE_VERSION=sha-<commit>` ([deploy/README.md](deploy/README.md#images-dun-registre-interne)).
+
+La machine qui construit doit joindre Docker Hub, `ghcr.io`, PyPI, npm, les dépôts Debian et
+GitHub (CLI Copilot), en direct ou par des miroirs internes.
+
 ## Installation (images publiées)
 
 Hors dev/test, l'application s'installe à partir des images publiées, sans rien

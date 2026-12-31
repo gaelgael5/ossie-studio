@@ -35,8 +35,9 @@ premières sont celles qui changent le plus la façon d'installer.
 
 4. **Les images peuvent-elles venir de `ghcr.io`, ou faut-il passer par un registre
    interne ?**
-   Avec un registre interne (Azure Container Registry), il faut y recopier les images à
-   chaque nouvelle version d'Ossie.
+   Avec un registre interne (Azure Container Registry), il faut y recopier ou y construire
+   les images à chaque nouvelle version d'Ossie
+   ([Images d'un registre interne](README.md#images-dun-registre-interne)).
 
 5. **Quel relais HTTPS utiliser, et qui gère le nom DNS et le certificat ?**
    Le relais doit attendre une réponse jusqu'à 300 s, accepter des envois jusqu'à 100 Mo,

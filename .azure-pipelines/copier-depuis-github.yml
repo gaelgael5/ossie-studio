@@ -1,0 +1,53 @@
+# Azure Pipelines : copie la branche `main` de GitHub dans ce dépôt Azure Repos, par le
+# bouton « Run pipeline ». Réglage : README, « Copier le code vers Azure Repos ».
+#
+# Ce fichier vit sur GitHub et arrive sur Azure avec le reste du code : la toute première
+# copie se fait donc depuis un poste, avec scripts/copier-vers-azure.sh.
+#
+# Aucun jeton à créer : le pipeline écrit avec l'identité « <projet> Build Service », qui a
+# besoin du droit « Contribute » sur le dépôt. Le dépôt GitHub est lu sans compte : s'il
+# devient privé, il faudra ajouter ici un accès en lecture.
+
+# Seulement à la main. Sans cette ligne, chaque copie relancerait le pipeline.
+trigger: none
+
+parameters:
+  - name: remplacer
+    displayName: Copier même si quelqu'un a livré directement sur la branche main d'Azure
+    type: boolean
+    default: false
+
+variables:
+  githubUrl: https://github.com/gaelgael5/ossie-studio.git
+
+jobs:
+  - job: copier
+    pool:
+      vmImage: ubuntu-latest
+
+    # Sur un agent interne, qui garde ses dossiers : repartir d'un dossier vide à chaque fois.
+    workspace:
+      clean: all
+
+    steps:
+      - checkout: self
+        fetchDepth: 1
+        # Laisse au script la connexion du pipeline au dépôt Azure.
+        persistCredentials: true
+
+      - bash: |
+          set -euo pipefail
+          # Ici `origin` est le dépôt Azure ; le script attend GitHub sous ce nom.
+          git remote rename origin azure
+          git remote add origin "$GITHUB_URL"
+          if [ "$REMPLACER" = "True" ]; then set -- --remplacer; fi
+          scripts/copier-vers-azure.sh "$@"
+        displayName: Copier main de GitHub vers Azure
+        env:
+          GITHUB_URL: $(githubUrl)
+          REMPLACER: ${{ parameters.remplacer }}
+          # Le commit de la copie porte le nom de la personne qui a lancé le pipeline.
+          GIT_AUTHOR_NAME: $(Build.RequestedFor)
+          GIT_AUTHOR_EMAIL: $(Build.RequestedForEmail)
+          GIT_COMMITTER_NAME: $(Build.RequestedFor)
+          GIT_COMMITTER_EMAIL: $(Build.RequestedForEmail)
