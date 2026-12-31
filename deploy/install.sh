@@ -15,10 +15,13 @@
 #   OSSIE_PORT       port de la machine où Ossie répond (8080 par défaut)
 #   DATABASE_URL     base externe ; vide ou absente pour une nouvelle installation : base intégrée
 #   OSSIE_VERSION    version des images, si elle doit différer de celle du kit
+#   OSSIE_REGISTRY, POSTGRES_REGISTRY, LITELLM_REGISTRY
+#                    registre interne où prendre les images (registre.example.org/ossie) ;
+#                    vides ou absentes : les registres publics
 set -euo pipefail
 
 case "${1:-}" in
-  -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") ;;
   *) echo "Option inconnue : $1 (voir --help)" >&2; exit 2 ;;
 esac
@@ -277,6 +280,23 @@ fi
 env_set OSSIE_VERSION "${version}"
 info "  Version des images : ${version}"
 
+# Où prendre les images : les registres publics, sauf adresse donnée. Pas de question : le
+# cas est rare. Chaque variable est retirée de l'environnement une fois écrite dans le .env,
+# qui fait foi : Compose lirait sinon la valeur d'origine, avec son « / » final.
+for key in OSSIE_REGISTRY POSTGRES_REGISTRY LITELLM_REGISTRY; do
+  [ -n "${!key+x}" ] || continue
+  registry="${!key}"
+  registry="${registry%/}"
+  case "${registry}" in
+    *://*) die "${key} « ${registry} » : une adresse sans https://, par exemple registre.example.org/ossie." ;;
+  esac
+  env_set "${key}" "${registry}"
+  unset "${key}"
+done
+ossie_registry="$(env_get OSSIE_REGISTRY)"
+postgres_registry="$(env_get POSTGRES_REGISTRY)"
+[ -z "${ossie_registry}" ] || info "  Images d'Ossie : ${ossie_registry}"
+
 # --- 4. Démarrage --------------------------------------------------------------------------
 # Compose fait passer l'environnement avant le .env : un COMPOSE_FILE ou un
 # COMPOSE_PROJECT_NAME hérité de la session remplacerait ceux qu'on vient d'écrire.
@@ -287,7 +307,7 @@ docker compose config -q
 
 step "Téléchargement des images"
 docker compose pull \
-  || die "téléchargement impossible (message ci-dessus). Les images d'Ossie viennent de ghcr.io, celle de la base intégrée (postgres) de Docker Hub (registry-1.docker.io) : vérifier que la machine les joint, et que la version « ${version} » existe."
+  || die "téléchargement impossible (message ci-dessus). Les images d'Ossie viennent de ${ossie_registry:-ghcr.io}, celle de la base intégrée (postgres) de ${postgres_registry:-Docker Hub (registry-1.docker.io)} : vérifier que la machine les joint, qu'elle y est connectée s'ils demandent un compte (docker login), et que la version « ${version} » existe."
 
 step "Démarrage (jusqu'à ${WAIT_TIMEOUT} s)"
 # --force-recreate : les secrets arrivent dans les conteneurs en fichiers, écrits quand

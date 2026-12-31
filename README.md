@@ -139,8 +139,12 @@ for image in backend frontend; do
   docker build -t "<registre>/ossie-studio-${image}:sha-${commit:0:7}" \
     --build-arg BUILD_BRANCH=main --build-arg BUILD_COMMIT="${commit}" \
     --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" "./${image}"
+  docker push "<registre>/ossie-studio-${image}:sha-${commit:0:7}"
 done
 ```
+
+Pour installer Ossie avec ces images : `OSSIE_REGISTRY=<registre>` et
+`OSSIE_VERSION=sha-<commit>` ([deploy/README.md](deploy/README.md#images-dun-registre-interne)).
 
 La machine qui construit doit joindre Docker Hub, `ghcr.io`, PyPI, npm, les dépôts Debian et
 GitHub (CLI Copilot), en direct ou par des miroirs internes.
