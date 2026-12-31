@@ -12,8 +12,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "copier-vers-azure.sh"
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "copier-vers-azure.sh"
+PIPELINE = ROOT / ".azure-pipelines" / "copier-depuis-github.yml"
 
 # Ni la configuration git du poste ni celle de la CI n'entrent dans les tests.
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "AZURE_"))} | {
@@ -156,3 +159,49 @@ def test_jeton_envoye_a_azure_et_jamais_affiche(clone: Path) -> None:
     assert "refuse la connexion" in done.stderr
     assert "jeton-invente" not in done.stdout + done.stderr
     assert basic not in done.stdout + done.stderr
+
+
+def _run_pipeline(clone: Path, workdir: str, remplacer: str) -> subprocess.CompletedProcess[str]:
+    """L'étape du pipeline, dans un dossier préparé comme le fait l'agent d'Azure.
+
+    L'agent nomme `origin` le dépôt Azure, n'en lit qu'un commit et se pose dessus sans
+    branche locale.
+    """
+    pipeline = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
+    (step,) = [s for s in pipeline["steps"] if "bash" in s]
+    work = clone.parent / workdir
+    head = _git(_azure(clone), "rev-parse", "main")
+    _git(clone.parent, "init", workdir)
+    _git(work, "remote", "add", "origin", _azure(clone).as_uri())
+    _git(work, "fetch", "--depth=1", "origin", f"+{head}:refs/remotes/origin/{head}")
+    _git(work, "checkout", "--force", f"refs/remotes/origin/{head}")
+    given = {"GITHUB_URL": str(clone.parent / "github.git"), "REMPLACER": remplacer}
+    assert given.keys() <= step["env"].keys()
+    return subprocess.run(
+        ["bash", "-c", step["bash"]], cwd=work, env=ENV | given, capture_output=True, text=True
+    )
+
+
+def test_pipeline_azure_copie_github(clone: Path) -> None:
+    assert _run(clone).returncode == 0
+    source = _commit(clone, "deux.txt", "deux")
+    done = _run_pipeline(clone, "agent", "False")
+    assert done.returncode == 0, done.stderr
+    azure = _azure(clone)
+    assert _git(azure, "rev-parse", "main^{tree}") == _git(clone, "rev-parse", f"{source}^{{tree}}")
+    assert _git(azure, "rev-list", "--count", "main") == "2"
+
+
+def test_pipeline_azure_ne_remplace_que_si_on_le_coche(clone: Path) -> None:
+    assert _run(clone).returncode == 0
+    _git(clone.parent, "clone", "azure.git", "autre")
+    foreign = _commit(clone.parent / "autre", "azure.txt", "fait sur Azure")
+    assert _run_pipeline(clone, "agent1", "False").returncode == 1
+    assert _git(_azure(clone), "rev-parse", "main") == foreign
+    assert _run_pipeline(clone, "agent2", "True").returncode == 0
+    assert _git(_azure(clone), "rev-parse", "main~1") == foreign
+
+
+def test_pipeline_azure_ne_se_relance_pas_tout_seul() -> None:
+    pipeline = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
+    assert pipeline["trigger"] == "none"

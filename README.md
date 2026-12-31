@@ -121,6 +121,16 @@ scripts/copier-vers-azure.sh
   copie, pour ne pas l'effacer. Un fichier propre à Azure (`azure-pipelines.yml`…) se met
   sur GitHub, ou sur une autre branche ou un autre dépôt d'Azure.
 
+Lancer la copie depuis Azure, par un bouton : le pipeline
+`.azure-pipelines/copier-depuis-github.yml` lance ce même script, sans jeton à créer.
+
+1. Faire la première copie depuis un poste (ci-dessus) : elle apporte le fichier du pipeline.
+2. Azure DevOps › Pipelines › New pipeline › Azure Repos Git › le dépôt › Existing Azure
+   Pipelines YAML file › `/.azure-pipelines/copier-depuis-github.yml` › Save.
+3. Project settings › Repositories › le dépôt › Security : donner « Contribute » à
+   l'identité « `<projet>` Build Service (`<organisation>`) ».
+4. Ensuite, à chaque version à livrer : Run pipeline.
+
 Construire les images depuis la copie :
 
 ```bash
