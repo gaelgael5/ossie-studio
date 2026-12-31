@@ -131,19 +131,18 @@ Lancer la copie depuis Azure, par un bouton : le pipeline
    l'identité « `<projet>` Build Service (`<organisation>`) ».
 4. Ensuite, à chaque version à livrer : Run pipeline.
 
-Construire les images depuis la copie :
+Construire les images après chaque copie : le pipeline
+`.azure-pipelines/construire-images.yml` les envoie dans un registre interne, taguées
+`sha-<commit>` (le commit de GitHub) et `latest`.
 
-```bash
-commit="$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)')"
-for image in backend frontend; do
-  docker build -t "<registre>/ossie-studio-${image}:sha-${commit:0:7}" \
-    --build-arg BUILD_BRANCH=main --build-arg BUILD_COMMIT="${commit}" \
-    --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" "./${image}"
-  docker push "<registre>/ossie-studio-${image}:sha-${commit:0:7}"
-done
-```
+1. Project settings › Service connections › New service connection › Docker Registry ›
+   Azure Container Registry : choisir le registre, et nommer la connexion `registre-ossie`.
+   L'adresse du registre et son compte ne sont écrits que là.
+2. Créer le pipeline comme le précédent, avec `/.azure-pipelines/construire-images.yml`, et
+   le lancer une fois à la main : Azure demande d'autoriser l'accès à la connexion (Permit).
+3. Ensuite il part tout seul à chaque copie.
 
-Pour installer Ossie avec ces images : `OSSIE_REGISTRY=<registre>` et
+Pour installer Ossie avec ces images : `OSSIE_REGISTRY=<registre>.azurecr.io/ossie` et
 `OSSIE_VERSION=sha-<commit>` ([deploy/README.md](deploy/README.md#images-dun-registre-interne)).
 
 La machine qui construit doit joindre Docker Hub, `ghcr.io`, PyPI, npm, les dépôts Debian et

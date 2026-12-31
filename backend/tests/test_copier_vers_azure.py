@@ -10,6 +10,7 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -17,6 +18,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "copier-vers-azure.sh"
 PIPELINE = ROOT / ".azure-pipelines" / "copier-depuis-github.yml"
+IMAGES_PIPELINE = ROOT / ".azure-pipelines" / "construire-images.yml"
 
 # Ni la configuration git du poste ni celle de la CI n'entrent dans les tests.
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "AZURE_"))} | {
@@ -161,25 +163,37 @@ def test_jeton_envoye_a_azure_et_jamais_affiche(clone: Path) -> None:
     assert basic not in done.stdout + done.stderr
 
 
-def _run_pipeline(clone: Path, workdir: str, remplacer: str) -> subprocess.CompletedProcess[str]:
-    """L'étape du pipeline, dans un dossier préparé comme le fait l'agent d'Azure.
+def _pipeline(path: Path) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def _run_step(
+    clone: Path, pipeline: Path, workdir: str, **given: str
+) -> subprocess.CompletedProcess[str]:
+    """L'étape `bash` d'un pipeline, dans un dossier préparé comme le fait l'agent d'Azure.
 
     L'agent nomme `origin` le dépôt Azure, n'en lit qu'un commit et se pose dessus sans
     branche locale.
     """
-    pipeline = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
-    (step,) = [s for s in pipeline["steps"] if "bash" in s]
+    (job,) = _pipeline(pipeline)["jobs"]
+    (step,) = [s for s in job["steps"] if "bash" in s]
     work = clone.parent / workdir
     head = _git(_azure(clone), "rev-parse", "main")
     _git(clone.parent, "init", workdir)
     _git(work, "remote", "add", "origin", _azure(clone).as_uri())
     _git(work, "fetch", "--depth=1", "origin", f"+{head}:refs/remotes/origin/{head}")
     _git(work, "checkout", "--force", f"refs/remotes/origin/{head}")
-    given = {"GITHUB_URL": str(clone.parent / "github.git"), "REMPLACER": remplacer}
-    assert given.keys() <= step["env"].keys()
+    assert given.keys() <= step.get("env", {}).keys()
     return subprocess.run(
         ["bash", "-c", step["bash"]], cwd=work, env=ENV | given, capture_output=True, text=True
     )
+
+
+def _run_pipeline(clone: Path, workdir: str, remplacer: str) -> subprocess.CompletedProcess[str]:
+    github = str(clone.parent / "github.git")
+    return _run_step(clone, PIPELINE, workdir, GITHUB_URL=github, REMPLACER=remplacer)
 
 
 def test_pipeline_azure_copie_github(clone: Path) -> None:
@@ -203,5 +217,39 @@ def test_pipeline_azure_ne_remplace_que_si_on_le_coche(clone: Path) -> None:
 
 
 def test_pipeline_azure_ne_se_relance_pas_tout_seul() -> None:
-    pipeline = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
-    assert pipeline["trigger"] == "none"
+    assert _pipeline(PIPELINE)["trigger"] == "none"
+
+
+def test_pipeline_des_images_prend_la_version_de_github(clone: Path) -> None:
+    source = _commit(clone, "deux.txt", "deux")
+    assert _run(clone).returncode == 0
+    done = _run_step(clone, IMAGES_PIPELINE, "agent")
+    assert done.returncode == 0, done.stderr
+    assert f"variable=sourceCommit]{source}\n" in done.stdout
+    assert f"variable=imageVersion]sha-{source[:7]}\n" in done.stdout
+
+
+def test_pipeline_des_images_refuse_un_commit_fait_sur_azure(clone: Path) -> None:
+    assert _run(clone).returncode == 0
+    _git(clone.parent, "clone", "azure.git", "autre")
+    _commit(clone.parent / "autre", "azure.txt", "fait sur Azure")
+    done = _run_step(clone, IMAGES_PIPELINE, "agent")
+    assert done.returncode == 1
+    assert "setvariable" not in done.stdout
+
+
+def test_pipeline_des_images_construit_celles_de_la_stack() -> None:
+    """Les images envoyées portent les noms que la stack d'installation va chercher."""
+    (job,) = _pipeline(IMAGES_PIPELINE)["jobs"]
+    components = [entry["composant"] for entry in job["strategy"]["matrix"].values()]
+    tasks = {s["inputs"]["command"]: s["inputs"] for s in job["steps"] if "task" in s}
+    # `buildAndPush` ignorerait les arguments de construction (page « À propos »).
+    assert tasks.keys() == {"build", "push"}
+    for key in ("containerRegistry", "repository", "tags"):
+        assert tasks["build"][key] == tasks["push"][key]
+    compose = (ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8")
+    for component in components:
+        name = tasks["build"]["repository"].replace("$(composant)", component)
+        assert f"/{name.removeprefix('ossie/')}:" in compose
+        assert (ROOT / component / "Dockerfile").is_file()
+    assert len(components) == compose.count("${OSSIE_REGISTRY:-")

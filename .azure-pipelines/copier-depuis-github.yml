@@ -20,32 +20,34 @@ parameters:
 variables:
   githubUrl: https://github.com/gaelgael5/ossie-studio.git
 
-pool:
-  vmImage: ubuntu-latest
+jobs:
+  - job: copier
+    pool:
+      vmImage: ubuntu-latest
 
-# Sur un agent interne, qui garde ses dossiers : repartir d'un dossier vide à chaque fois.
-workspace:
-  clean: all
+    # Sur un agent interne, qui garde ses dossiers : repartir d'un dossier vide à chaque fois.
+    workspace:
+      clean: all
 
-steps:
-  - checkout: self
-    fetchDepth: 1
-    # Laisse au script la connexion du pipeline au dépôt Azure.
-    persistCredentials: true
+    steps:
+      - checkout: self
+        fetchDepth: 1
+        # Laisse au script la connexion du pipeline au dépôt Azure.
+        persistCredentials: true
 
-  - bash: |
-      set -euo pipefail
-      # Ici `origin` est le dépôt Azure ; le script attend GitHub sous ce nom.
-      git remote rename origin azure
-      git remote add origin "$GITHUB_URL"
-      if [ "$REMPLACER" = "True" ]; then set -- --remplacer; fi
-      scripts/copier-vers-azure.sh "$@"
-    displayName: Copier main de GitHub vers Azure
-    env:
-      GITHUB_URL: $(githubUrl)
-      REMPLACER: ${{ parameters.remplacer }}
-      # Le commit de la copie porte le nom de la personne qui a lancé le pipeline.
-      GIT_AUTHOR_NAME: $(Build.RequestedFor)
-      GIT_AUTHOR_EMAIL: $(Build.RequestedForEmail)
-      GIT_COMMITTER_NAME: $(Build.RequestedFor)
-      GIT_COMMITTER_EMAIL: $(Build.RequestedForEmail)
+      - bash: |
+          set -euo pipefail
+          # Ici `origin` est le dépôt Azure ; le script attend GitHub sous ce nom.
+          git remote rename origin azure
+          git remote add origin "$GITHUB_URL"
+          if [ "$REMPLACER" = "True" ]; then set -- --remplacer; fi
+          scripts/copier-vers-azure.sh "$@"
+        displayName: Copier main de GitHub vers Azure
+        env:
+          GITHUB_URL: $(githubUrl)
+          REMPLACER: ${{ parameters.remplacer }}
+          # Le commit de la copie porte le nom de la personne qui a lancé le pipeline.
+          GIT_AUTHOR_NAME: $(Build.RequestedFor)
+          GIT_AUTHOR_EMAIL: $(Build.RequestedForEmail)
+          GIT_COMMITTER_NAME: $(Build.RequestedFor)
+          GIT_COMMITTER_EMAIL: $(Build.RequestedForEmail)
