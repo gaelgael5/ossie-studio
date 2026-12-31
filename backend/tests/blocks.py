@@ -215,6 +215,8 @@ BLOCKS: dict[str, tuple[str, ...]] = {
         "test_restore.py",
         # Scripts de déploiement (droits de `.env`, ticket a9c53845).
         "test_dev_deploy*.py",
+        # Copie de `main` vers Azure Repos.
+        "test_copier_vers_azure.py",
         # Compte de la base de la stack d'installation (service db-roles).
         "test_deploy_*.py",
     ),

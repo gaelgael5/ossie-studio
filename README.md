@@ -100,6 +100,41 @@ et `DOCKERHUB_TOKEN` (jeton d'accès Docker Hub en lecture/écriture), et en opt
 variable `DOCKERHUB_NAMESPACE` (organisation ; par défaut l'utilisateur). Le tag de
 release doit suivre la forme `vMAJEUR.MINEUR.CORRECTIF`.
 
+## Copier le code vers Azure Repos
+
+Quand une installation doit construire les images depuis un code hébergé sur Azure,
+`scripts/copier-vers-azure.sh` copie la branche `main` de GitHub vers la branche `main`
+d'un dépôt Azure Repos. Le développement reste sur GitHub.
+
+```bash
+# Une seule fois, vers un dépôt Azure créé vide (sans README) :
+git remote add azure https://dev.azure.com/<organisation>/<projet>/_git/<dépôt>
+# À chaque version à livrer :
+scripts/copier-vers-azure.sh
+```
+
+- **Connexion** : celle de git sur le poste. Sur une machine sans écran, un jeton d'accès
+  personnel Azure (droit « Code : lecture et écriture ») dans `AZURE_DEVOPS_EXT_PAT`.
+- **Contenu** : les fichiers de `main`, sans l'historique de GitHub. Une copie est un
+  commit sur Azure, dont le message donne le commit d'origine (`Source-Commit`).
+- **Sens unique** : un commit fait directement sur la branche `main` d'Azure arrête la
+  copie, pour ne pas l'effacer. Un fichier propre à Azure (`azure-pipelines.yml`…) se met
+  sur GitHub, ou sur une autre branche ou un autre dépôt d'Azure.
+
+Construire les images depuis la copie :
+
+```bash
+commit="$(git log -1 --format='%(trailers:key=Source-Commit,valueonly)')"
+for image in backend frontend; do
+  docker build -t "<registre>/ossie-studio-${image}:sha-${commit:0:7}" \
+    --build-arg BUILD_BRANCH=main --build-arg BUILD_COMMIT="${commit}" \
+    --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" "./${image}"
+done
+```
+
+La machine qui construit doit joindre Docker Hub, `ghcr.io`, PyPI, npm, les dépôts Debian et
+GitHub (CLI Copilot), en direct ou par des miroirs internes.
+
 ## Installation (images publiées)
 
 Hors dev/test, l'application s'installe à partir des images publiées, sans rien
